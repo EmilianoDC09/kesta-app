@@ -26,6 +26,7 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import com.kesta.app.di.AppContainer
 import com.kesta.app.ui.components.KestaLabeledDivider
 import com.kesta.app.ui.components.KestaSecondaryButton
+import com.kesta.app.ui.components.ManejarAtras
 import com.kesta.app.ui.components.SystemBarsIcons
 
 /**
@@ -47,6 +48,10 @@ fun AuthFlow(onContinuarComoInvitado: () -> Unit) {
     val ocupado = loginState.enviando || registerState.enviando
 
     SystemBarsIcons(lightIcons = true)
+
+    // En la pestaña de registro, "atrás" regresa a iniciar sesión (salvo mientras se envía el formulario).
+    // En la de inicio de sesión no se intercepta: el sistema cierra la app.
+    ManejarAtras(enabled = tab == AuthTab.Registro && !ocupado) { tab = AuthTab.Login }
 
     Column(
         modifier = Modifier

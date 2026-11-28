@@ -3,6 +3,7 @@ package com.kesta.app.ui.home
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -18,19 +19,23 @@ import com.kesta.app.data.location.rememberLocationProvider
 import com.kesta.app.data.location.rememberPermisoUbicacion
 import com.kesta.app.data.auth.Usuario
 import com.kesta.app.di.AppContainer
+import com.kesta.app.ui.components.ManejarAtras
+import com.kesta.app.ui.comparison.ComparacionDetalleContent
 import com.kesta.app.ui.comparison.ComparisonViewModel
+import com.kesta.app.ui.comparison.DetalleComparacionUi
 import com.kesta.app.ui.comparison.MayorAhorroContent
 import com.kesta.app.ui.location.LocationViewModel
 import com.kesta.app.ui.location.OrigenUbicacion
 import com.kesta.app.ui.ofertas.FiltroComercio
 import com.kesta.app.ui.ofertas.OrdenOfertas
+import com.kesta.app.ui.ofertas.armarDetalle
 import com.kesta.app.ui.ofertas.armarHome
 import com.kesta.app.ui.ofertas.armarMayorAhorro
 import com.kesta.app.ui.ofertas.urlDeRuta
 import com.kesta.app.ui.search.SearchViewModel
 
 /** Las pantallas entre las que se puede navegar. */
-private enum class Destino { INICIO, MAYOR_AHORRO }
+private enum class Destino { INICIO, MAYOR_AHORRO, COMPARACION }
 
 /**
  * Guarda la pantalla actual como texto ("INICIO" o "MAYOR_AHORRO") para que, al girar el teléfono,
@@ -53,6 +58,8 @@ private const val TODAS_LAS_CATEGORIAS = "Todas"
 fun MainFlow(usuario: Usuario?, cerrandoSesion: Boolean, onLogout: () -> Unit) {
     // Pantalla que se está viendo.
     var destino by rememberSaveable(stateSaver = DestinoSaver) { mutableStateOf(Destino.INICIO) }
+    // Presentación que se está comparando en la pantalla de comparación (-1 = ninguna).
+    var presentacionId by rememberSaveable { mutableIntStateOf(-1) }
     var comercioNombre by rememberSaveable { mutableStateOf(FiltroComercio.TODOS.name) }
     var ordenNombre by rememberSaveable { mutableStateOf(OrdenOfertas.MAYOR_AHORRO.name) }
     val comercio = FiltroComercio.valueOf(comercioNombre)
@@ -83,6 +90,7 @@ fun MainFlow(usuario: Usuario?, cerrandoSesion: Boolean, onLogout: () -> Unit) {
     val search by searchVm.state.collectAsStateWithLifecycle()
     val ubicacion by locationVm.state.collectAsStateWithLifecycle()
     val listado by comparisonVm.listado.collectAsStateWithLifecycle()
+    val comparacion by comparisonVm.state.collectAsStateWithLifecycle()
     val home = armarHome(search.resultados, listado)
     val uriHandler = LocalUriHandler.current
 
@@ -95,6 +103,28 @@ fun MainFlow(usuario: Usuario?, cerrandoSesion: Boolean, onLogout: () -> Unit) {
             val ids = productos.flatMap { p -> p.presentaciones.map { it.id } }
             comparisonVm.cargarListado(ids, ubicacion.ubicacion, ubicacion.radioKm)
         }
+    }
+
+    // En la pantalla de comparación, se pide la comparación de la presentación elegida; si cambia la
+    // ubicación o el radio, se vuelve a pedir. Si ya se pidió exactamente lo mismo, no se repite.
+    LaunchedEffect(destino, presentacionId, ubicacion.ubicacion, ubicacion.radioKm) {
+        if (destino == Destino.COMPARACION && presentacionId >= 0) {
+            comparisonVm.cargar(presentacionId, ubicacion.ubicacion, ubicacion.radioKm)
+        }
+    }
+
+    // "Cómo llegar": ruta desde donde está el usuario hasta el comercio. Android la abre en la app de
+    // mapas si hay una instalada y, si no, en el navegador.
+    fun comoLlegar(lat: Double, lng: Double) {
+        runCatching { uriHandler.openUri(urlDeRuta(ubicacion.ubicacion, Location(lat, lng))) }
+    }
+
+    // Abre la comparación de una presentación. Se pide aquí mismo (no solo en el LaunchedEffect) para
+    // que la pantalla nunca muestre, ni un instante, la comparación de otra presentación.
+    fun abrirComparacion(id: Int) {
+        presentacionId = id
+        comparisonVm.cargar(id, ubicacion.ubicacion, ubicacion.radioKm)
+        destino = Destino.COMPARACION
     }
 
     // Al abrir la app, con permiso ya concedido se usa la ubicación del teléfono; si nunca se
@@ -111,6 +141,16 @@ fun MainFlow(usuario: Usuario?, cerrandoSesion: Boolean, onLogout: () -> Unit) {
     fun irAlInicio() {
         searchVm.nuevaBusqueda("")
         destino = Destino.INICIO
+    }
+
+    // Botón atrás de Android: Comparación -> Mayor ahorro -> Inicio. En el Inicio no se intercepta,
+    // así que el sistema cierra la app como de costumbre.
+    ManejarAtras(enabled = destino != Destino.INICIO) {
+        when (destino) {
+            Destino.COMPARACION -> { destino = Destino.MAYOR_AHORRO }
+            Destino.MAYOR_AHORRO -> irAlInicio()
+            Destino.INICIO -> Unit
+        }
     }
 
     // Muestra la pantalla que corresponda según [destino].
@@ -163,25 +203,20 @@ fun MainFlow(usuario: Usuario?, cerrandoSesion: Boolean, onLogout: () -> Unit) {
                 onLogout = onLogout,
                 estado = pantalla.estado,
                 sinComparacion = pantalla.sinComparacion,
+                sinPrecios = pantalla.sinPrecios,
                 categorias = listOf(TODAS_LAS_CATEGORIAS) + search.categorias.map { it.nombre },
                 categoriaElegida = search.categorias.firstOrNull { it.id == search.categoriaId }?.nombre ?: "Categorías",
                 comercioElegido = if (comercio == FiltroComercio.TODOS) "Comercio" else comercio.etiqueta,
                 ordenElegido = orden.etiqueta,
                 consultaAplicada = search.consulta,
                 onBuscar = searchVm::buscar,
-                // "Ubicación", abre la ruta desde donde está el usuario hasta el comercio
+                // "Cómo llegar" del comercio más barato de cada canal.
                 onUbicacion = { precio ->
                     val lat = precio.lat
                     val lng = precio.lng
-                    if (lat != null && lng != null) {
-                        runCatching { uriHandler.openUri(
-                            urlDeRuta(
-                                ubicacion.ubicacion,
-                                Location(lat, lng)
-                            )
-                        ) }
-                    }
+                    if (lat != null && lng != null) comoLlegar(lat, lng)
                 },
+                onVerDetalle = { id -> abrirComparacion(id) },
                 onCategoria = { nombre ->
                     searchVm.elegirCategoria(search.categorias.firstOrNull { it.nombre == nombre }?.id)
                 },
@@ -192,6 +227,27 @@ fun MainFlow(usuario: Usuario?, cerrandoSesion: Boolean, onLogout: () -> Unit) {
                 },
                 onVolver = ::irAlInicio,
                 onInicio = ::irAlInicio,
+            )
+        }
+
+        Destino.COMPARACION -> {
+            // El título sale de los resultados de la búsqueda; si ya no está ahí, se usa uno genérico.
+            val encontrados = (search.resultados as? UiState.Success)?.data.orEmpty()
+            val producto = encontrados.firstOrNull { p -> p.presentaciones.any { it.id == presentacionId } }
+            val presentacion = producto?.presentaciones?.firstOrNull { it.id == presentacionId }
+            val estadoDetalle: UiState<DetalleComparacionUi> = when (val c = comparacion) {
+                is UiState.Success -> UiState.Success(armarDetalle(producto, presentacion, c.data))
+                UiState.Idle, UiState.Loading -> UiState.Loading
+                UiState.Empty -> UiState.Empty
+                is UiState.Error -> c
+            }
+            ComparacionDetalleContent(
+                estado = estadoDetalle,
+                titulo = producto?.nombre ?: "Comparación de precios",
+                subtitulo = presentacion?.etiqueta ?: "",
+                onVolver = { destino = Destino.MAYOR_AHORRO },
+                onComoLlegar = { lat, lng -> comoLlegar(lat, lng) },
+                onReintentar = comparisonVm::actualizar,
             )
         }
     }

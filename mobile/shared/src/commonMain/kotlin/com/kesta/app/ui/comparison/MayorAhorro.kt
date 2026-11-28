@@ -75,46 +75,7 @@ import com.kesta.app.ui.theme.KestaTextMuted
 import com.kesta.app.ui.theme.KestaTextPrimary
 import com.kesta.app.ui.theme.KestaTheme
 
-// Datos que la pantalla va a mostrar (los textos ya vienen con formato: "$65.00", "Ahorro 48%")
-
-data class PrecioOfertaUi(
-    val canal: String,
-    val informal: Boolean,
-    val comercio: String,
-    /** "2.2 km · Hoy, hace 5h" o "Profeco / Oficial". */
-    val detalle: String,
-    val verificado: Boolean,
-    val precio: String,
-    /** "/kg", "/L"... */
-    val unidad: String,
-    /** Dónde está el comercio*/
-    val lat: Double? = null,
-    val lng: Double? = null,
-)
-
-data class OfertaAhorroUi(
-    val producto: String,
-    val icono: String,
-    /** "por 1 kg". */
-    val presentacion: String,
-    /** "Ahorro 48%". */
-    val ahorroPorcentaje: String,
-    /** "$34.90 MXN". */
-    val ahorroPesos: String,
-    val mejor: PrecioOfertaUi,
-    val comparado: PrecioOfertaUi,
-)
-
-/** Un producto que solo tiene precios en un tipo de comercio, se muestra con un aviso en lugar de un ahorro. */
-data class SinComparacionUi(
-    val producto: String,
-    val icono: String,
-    /** "Alpura · 1 L". */
-    val presentacion: String,
-    val aviso: String,
-    /** El precio más bajo del único tipo de comercio que tiene precios. */
-    val precio: PrecioOfertaUi,
-)
+// Los datos que dibuja esta pantalla están en ModelosUi.kt.
 
 private val OpcionesComercio = listOf("Todos", "Supermercado", "Tianguis")
 private val OpcionesOrden = listOf("Mayor ahorro", "Menor precio", "Más cercano")
@@ -129,6 +90,8 @@ fun MayorAhorroContent(
     modifier: Modifier = Modifier,
     /** Productos sin comparación posible; se listan después de las ofertas. */
     sinComparacion: List<SinComparacionUi> = emptyList(),
+    /** Productos encontrados que no tienen precios en la zona; se listan al final. */
+    sinPrecios: List<SinPreciosUi> = emptyList(),
     categorias: List<String> = emptyList(),
     categoriaElegida: String = "Categorías",
     comercioElegido: String = "Comercio",
@@ -141,7 +104,8 @@ fun MayorAhorroContent(
     onVolver: () -> Unit = {},
     onAlertas: () -> Unit = {},
     onReintentar: () -> Unit = {},
-    onVerDetalle: (OfertaAhorroUi) -> Unit = {},
+    /** Abre la pantalla de comparación de la presentación indicada (por id). */
+    onVerDetalle: (Int) -> Unit = {},
     onAgregarACanasta: (OfertaAhorroUi) -> Unit = {},
     onUbicacion: (PrecioOfertaUi) -> Unit = {},
     onInicio: () -> Unit = {},
@@ -222,12 +186,15 @@ fun MayorAhorroContent(
                         items(estado.data) { oferta ->
                             OfertaAhorroCard(
                                 oferta = oferta,
-                                onVerDetalle = { onVerDetalle(oferta) },
+                                onVerDetalle = { onVerDetalle(oferta.presentacionId) },
                                 onAgregarACanasta = { onAgregarACanasta(oferta) },
                                 onUbicacion = onUbicacion,
                             )
                         }
-                        items(sinComparacion) { SinComparacionCard(it, onUbicacion) }
+                        items(sinComparacion) { item ->
+                            SinComparacionCard(item, onUbicacion, onVerDetalle = { onVerDetalle(item.presentacionId) })
+                        }
+                        items(sinPrecios) { SinPreciosCard(it) }
                     }
                 }
 
@@ -372,11 +339,13 @@ private fun OfertaAhorroCard(
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Text(oferta.ahorroPorcentaje, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                Text(oferta.ahorroPesos, color = Color.White, fontSize = 10.sp)
+                if (oferta.ahorroPesos.isNotEmpty()) {
+                    Text(oferta.ahorroPesos, color = Color.White, fontSize = 10.sp)
+                }
             }
         }
 
-        PrecioFila(oferta.mejor, destacado = true, onUbicacion = onUbicacion)
+        CanalFila(oferta.canales[0], onUbicacion)
 
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             HorizontalDivider(Modifier.weight(1f), color = KestaBorder)
@@ -384,7 +353,7 @@ private fun OfertaAhorroCard(
             HorizontalDivider(Modifier.weight(1f), color = KestaBorder)
         }
 
-        PrecioFila(oferta.comparado, destacado = false, onUbicacion = onUbicacion)
+        CanalFila(oferta.canales[1], onUbicacion)
 
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             OutlinedButton(
@@ -405,7 +374,11 @@ private fun OfertaAhorroCard(
 }
 
 @Composable
-private fun SinComparacionCard(item: SinComparacionUi, onUbicacion: (PrecioOfertaUi) -> Unit) {
+private fun SinComparacionCard(
+    item: SinComparacionUi,
+    onUbicacion: (PrecioOfertaUi) -> Unit,
+    onVerDetalle: () -> Unit,
+) {
     val forma = RoundedCornerShape(14.dp)
     Column(
         modifier = Modifier
@@ -435,7 +408,107 @@ private fun SinComparacionCard(item: SinComparacionUi, onUbicacion: (PrecioOfert
                 .padding(10.dp),
         )
         PrecioFila(item.precio, destacado = true, onUbicacion = onUbicacion, mostrarMejorPrecio = false)
+        OutlinedButton(
+            onClick = onVerDetalle,
+            shape = KestaControlShape,
+            border = BorderStroke(1.dp, KestaGreen),
+            modifier = Modifier.fillMaxWidth().height(44.dp),
+        ) { Text("Ver detalle", color = KestaGreen, fontWeight = FontWeight.Bold, fontSize = 13.sp) }
     }
+}
+
+/** Producto que la búsqueda encontró pero sin precios en la zona: se lista para que no "desaparezca". */
+@Composable
+private fun SinPreciosCard(item: SinPreciosUi) {
+    val forma = RoundedCornerShape(14.dp)
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(forma)
+            .background(Color.White)
+            .border(1.dp, KestaBorder, forma)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(item.icono, fontSize = 30.sp)
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(item.producto, fontSize = 16.sp, fontWeight = FontWeight.Bold, color = KestaTextPrimary)
+                Text(item.presentacion, fontSize = 12.sp, color = KestaTextMuted)
+            }
+        }
+        Text(item.aviso, fontSize = 12.sp, color = KestaTextMuted)
+    }
+}
+
+/**
+ * Un canal dentro de la tarjeta de oferta: su precio mediano (el que define el ahorro), el rango
+ * y el comercio más barato de ese canal, con su botón "Cómo llegar".
+ */
+@Composable
+private fun CanalFila(canal: CanalOfertaUi, onUbicacion: (PrecioOfertaUi) -> Unit) {
+    val mejor = canal.mejorComercio
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (canal.masBarato) KestaGreenLight else KestaTabInactive)
+            .padding(10.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                EtiquetaCanal(canal.canal, canal.informal)
+                if (canal.masBarato) Text("Más barato", fontSize = 10.sp, color = KestaGreen, fontWeight = FontWeight.Bold)
+            }
+            Text(canal.rango, fontSize = 11.sp, color = KestaTextMuted)
+            Text(
+                "Desde ${mejor.precio} en ${mejor.comercio}",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Bold,
+                color = KestaTextPrimary,
+            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Filled.Place, contentDescription = null, tint = KestaTextMuted, modifier = Modifier.size(12.dp))
+                Spacer(Modifier.width(2.dp))
+                Text(mejor.detalle, fontSize = 11.sp, color = KestaTextMuted)
+            }
+            if (mejor.verificado) {
+                Text("✓ Verificado", fontSize = 10.sp, color = KestaGreen)
+            }
+        }
+        Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Precio mediano", fontSize = 10.sp, color = KestaTextMuted)
+            Row(verticalAlignment = Alignment.Bottom) {
+                Text(
+                    canal.mediana,
+                    fontSize = 22.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (canal.tachado) KestaTextMuted else KestaTextPrimary,
+                    textDecoration = if (canal.tachado) TextDecoration.LineThrough else TextDecoration.None,
+                )
+                Text(canal.unidad, fontSize = 12.sp, color = KestaTextMuted)
+            }
+            BotonComoLlegar { onUbicacion(mejor) }
+        }
+    }
+}
+
+/** Abre la app de mapas con la ruta hasta el comercio (o el navegador si no hay app de mapas). */
+@Composable
+internal fun BotonComoLlegar(onClick: () -> Unit) {
+    val forma = RoundedCornerShape(6.dp)
+    Text(
+        text = "Cómo llegar",
+        fontSize = 11.sp,
+        color = KestaTextPrimary,
+        modifier = Modifier
+            .clip(forma)
+            .border(1.dp, KestaBorder, forma)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 3.dp),
+    )
 }
 
 @Composable
@@ -471,7 +544,7 @@ private fun PrecioFila(
                 Text(precio.detalle, fontSize = 11.sp, color = KestaTextMuted)
             }
             if (precio.verificado) {
-                Text("✓ Comunidad verificada", fontSize = 10.sp, color = KestaGreen)
+                Text("✓ Verificado", fontSize = 10.sp, color = KestaGreen)
             }
         }
         Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -485,23 +558,14 @@ private fun PrecioFila(
                 )
                 Text(precio.unidad, fontSize = 12.sp, color = KestaTextMuted)
             }
-            Text(
-                text = "Ubicación",
-                fontSize = 11.sp,
-                color = KestaTextPrimary,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(6.dp))
-                    .border(1.dp, KestaBorder, RoundedCornerShape(6.dp))
-                    .clickable { onUbicacion(precio) }
-                    .padding(horizontal = 8.dp, vertical = 3.dp),
-            )
+            BotonComoLlegar { onUbicacion(precio) }
         }
     }
 }
 
 /** Pastilla de color que distingue el canal, dorada para tianguis, verde para supermercado. */
 @Composable
-private fun EtiquetaCanal(texto: String, informal: Boolean) {
+internal fun EtiquetaCanal(texto: String, informal: Boolean) {
     val color = if (informal) KestaGold else KestaGreen
     val forma = RoundedCornerShape(50)
     Text(
