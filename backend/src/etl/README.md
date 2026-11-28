@@ -127,16 +127,11 @@ o variedades distintas (`Negro` frente a `Negro. Querétaro`).
 
 ### Programación diaria
 
-El servidor que la ejecute debe estar encendido a diario y alcanzar la base de datos.
+En producción corre en Azure como Container Apps Job programado (07:17 de Morelia), con la misma imagen que la API.
+Guía completa: [`deploy/azure.md`](../../deploy/azure.md).
 
-- **GitHub Actions** (requiere base accesible desde internet): plantilla en `deploy/qqp-diario.yml`.
-- **Windows, mientras la base vive en Docker local:**
-
-  ```bat
-  schtasks /create /sc daily /st 07:17 /tn KestaQQP /tr "cmd /c cd /d <ruta>\backend && npm run etl:qqp >> datos\qqp-api\sync.log 2>&1"
-  ```
-
-  Solo corre si la computadora está encendida a esa hora.
+En local, para pruebas: `npm run etl:qqp:simular` / `npm run etl:qqp`.
+La imagen ejecuta el JavaScript compilado: `npm run build && npm run start:qqp`.
 
 ### Consultas de seguimiento
 

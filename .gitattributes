@@ -1,0 +1,7 @@
+# Normaliza fines de linea: LF en el repositorio, el que corresponda en cada computadora.
+* text=auto
+
+# Archivos que deben conservar LF en todas las computadoras.
+# npm escribe package-lock.json con LF; un Dockerfile con CRLF rompe las instrucciones RUN.
+backend/package-lock.json text eol=lf
+backend/Dockerfile text eol=lf
