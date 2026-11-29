@@ -141,6 +141,47 @@ describe('comercios y precios', () => {
   });
 });
 
+describe('cuenta: radio de busqueda y cambio de contrasena (AUT-06, AUT-07)', () => {
+  let cuenta: { token: string; refresh: string };
+  beforeAll(async () => {
+    const r = await request(app).post(`${api}/auth/registro`).send({ nombre: 'Cuenta Prueba', correo: 'cuenta@kesta.test', contrasena: 'Original123' });
+    expect(r.status).toBe(201);
+    cuenta = { token: r.body.accessToken, refresh: r.body.refreshToken };
+  });
+
+  it('guarda el radio de busqueda y lo devuelve en el perfil', async () => {
+    const r = await request(app).patch(`${api}/usuarios/perfil`).set(bearer(cuenta.token)).send({ radioBusquedaKm: 10 });
+    expect(r.status).toBe(200);
+    expect(r.body.radioBusquedaKm).toBe(10);
+    const perfil = await request(app).get(`${api}/usuarios/perfil`).set(bearer(cuenta.token));
+    expect(perfil.body.radioBusquedaKm).toBe(10);
+    expect((await request(app).patch(`${api}/usuarios/perfil`).set(bearer(cuenta.token)).send({ radioBusquedaKm: 0 })).status).toBe(422);
+    expect((await request(app).patch(`${api}/usuarios/perfil`).set(bearer(cuenta.token)).send({ radioBusquedaKm: 51 })).status).toBe(422);
+    expect((await request(app).patch(`${api}/usuarios/perfil`).send({ radioBusquedaKm: 5 })).status).toBe(401);
+  });
+
+  it('cambiar contrasena exige la actual, cierra las demas sesiones y entrega tokens nuevos', async () => {
+    const ruta = `${api}/usuarios/contrasena`;
+    expect((await request(app).put(ruta).set(bearer(cuenta.token)).send({ actual: 'Equivocada1', nueva: 'Nueva12345' })).status).toBe(422);
+    expect((await request(app).put(ruta).set(bearer(cuenta.token)).send({ actual: 'Original123', nueva: 'corta' })).status).toBe(422);
+    expect((await request(app).put(ruta).set(bearer(cuenta.token)).send({ actual: 'Original123', nueva: 'Original123' })).status).toBe(422);
+
+    const ok = await request(app).put(ruta).set(bearer(cuenta.token)).send({ actual: 'Original123', nueva: 'Nueva12345' });
+    expect(ok.status).toBe(200);
+    expect(ok.body).toMatchObject({ accessToken: expect.any(String), refreshToken: expect.any(String) });
+
+    // La sesion nueva sirve; la anterior quedo revocada (se prueba al final porque reusar un token
+    // revocado invalida todas las sesiones del usuario).
+    expect((await request(app).post(`${api}/auth/renovar`).send({ refreshToken: ok.body.refreshToken })).status).toBe(200);
+    expect((await request(app).post(`${api}/auth/renovar`).send({ refreshToken: cuenta.refresh })).status).toBe(401);
+
+    const vieja = await request(app).post(`${api}/auth/login`).send({ correo: 'cuenta@kesta.test', contrasena: 'Original123' });
+    expect(vieja.status).toBe(401);
+    const nueva = await request(app).post(`${api}/auth/login`).send({ correo: 'cuenta@kesta.test', contrasena: 'Nueva12345' });
+    expect(nueva.status).toBe(200);
+  });
+});
+
 describe('comunidad: reportes y verificacion', () => {
   let reporteId: number;
 
@@ -190,15 +231,24 @@ describe('comunidad: reportes y verificacion', () => {
     expect(mios.body.datos[0]).toMatchObject({ reporteId, estado: 'aprobado', confirmaciones: 2 });
   });
 
-  it('refutaciones suficientes mandan el reporte a moderacion', async () => {
+  it('refutaciones suficientes descartan el reporte', async () => {
     // El reporte pendiente del seed es de Carlos (pres. 2, tianguis del Pedregal)
     const lista = await request(app).get(`${api}/reportes-precio/pendientes`).set(bearer(maria.token)).query({ ...CENTRO, radioKm: 5 });
-    const id = lista.body.datos.find((d: any) => d.precio === 24).reporteId;
+    const pendiente = lista.body.datos.find((d: any) => d.precio === 24);
+    expect(pendiente).toMatchObject({ canal: 'informal', unidad: expect.any(String), contenido: expect.any(Number) });
+    const id = pendiente.reporteId;
     await request(app).post(`${api}/reportes-precio/${id}/verificaciones`).set(bearer(maria.token)).send({ voto: 'refuta', precioObservado: 28 });
     const r = await request(app).post(`${api}/reportes-precio/${id}/verificaciones`).set(bearer(ana.token)).send({ voto: 'refuta' });
-    expect(r.body.estado).toBe('en_moderacion');
-    const cola = await request(app).get(`${api}/admin/moderacion`).set(bearer(moderador.token)).query({ tipo: 'reporte_precio' });
-    expect(cola.body.datos[0].precio).toMatchObject({ precioId: id, refutaciones: 2 });
+    expect(r.body).toMatchObject({ estado: 'rechazado', refutaciones: 2 });
+    // Descartado: ya no se puede votar, no aparece en pendientes ni en la comparacion (ni con pendientes incluidos).
+    const tarde = await request(app).post(`${api}/reportes-precio/${id}/verificaciones`).set(bearer(admin.token)).send({ voto: 'confirma' });
+    expect(tarde.status).toBe(409);
+    const otra = await request(app).get(`${api}/reportes-precio/pendientes`).set(bearer(admin.token)).query({ ...CENTRO, radioKm: 5 });
+    expect(otra.body.datos.map((d: any) => d.reporteId)).not.toContain(id);
+    const comp = await request(app).get(`${api}/precios`).query({ presentacionId: 2, ...CENTRO, radioKm: 10, fuente: 'comunidad', soloVerificados: 'false' });
+    expect(comp.body.datos.map((d: any) => d.precioId)).not.toContain(id);
+    const mios = await request(app).get(`${api}/reportes-precio/mios`).set(bearer(carlos.token)).query({ estado: 'rechazado' });
+    expect(mios.body.datos.map((d: any) => d.reporteId)).toContain(id);
   });
 
   it('un precio muy atipico va a moderacion y un voto confirma con otro precio es invalido', async () => {

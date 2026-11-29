@@ -25,6 +25,8 @@ import com.kesta.app.data.location.rememberLocationProvider
 import com.kesta.app.data.location.rememberPermisoUbicacion
 import com.kesta.app.data.auth.Usuario
 import com.kesta.app.data.canasta.CanastaResumen
+import com.kesta.app.data.catalog.Presentacion
+import com.kesta.app.data.catalog.Producto
 import com.kesta.app.di.AppContainer
 import com.kesta.app.ui.canasta.AgregarACanastaDialog
 import com.kesta.app.ui.canasta.AvisoTemporal
@@ -39,6 +41,23 @@ import com.kesta.app.ui.canasta.aCanastaDetalleUi
 import com.kesta.app.ui.canasta.aCanastaResumenUi
 import com.kesta.app.ui.canasta.armarRecomendacion
 import com.kesta.app.ui.components.ManejarAtras
+import com.kesta.app.ui.comunidad.ComunidadContent
+import com.kesta.app.ui.comunidad.ComunidadViewModel
+import com.kesta.app.ui.comunidad.PestanaComunidad
+import com.kesta.app.ui.comunidad.ReportarPrecioContent
+import com.kesta.app.ui.comunidad.VerificarReporteContent
+import com.kesta.app.ui.comunidad.aComercioUi
+import com.kesta.app.ui.comunidad.aMiReporteUi
+import com.kesta.app.ui.comunidad.aPendienteUi
+import com.kesta.app.ui.comunidad.aProductoBusquedaUi
+import com.kesta.app.ui.cuenta.CuentaContent
+import com.kesta.app.ui.cuenta.CuentaViewModel
+import com.kesta.app.ui.cuenta.aPerfilUi
+import com.kesta.app.ui.mapa.ComercioMapaUi
+import com.kesta.app.ui.mapa.MapaContent
+import com.kesta.app.ui.mapa.aComercioMapaUi
+import com.kesta.app.ui.mapa.comerciosDestacados
+import com.kesta.app.ui.ofertas.datosDe
 import com.kesta.app.ui.comparison.ComparacionDetalleContent
 import com.kesta.app.ui.comparison.ComparisonViewModel
 import com.kesta.app.ui.comparison.DetalleComparacionUi
@@ -54,7 +73,18 @@ import com.kesta.app.ui.ofertas.urlDeRuta
 import com.kesta.app.ui.search.SearchViewModel
 
 /** Las pantallas entre las que se puede navegar. */
-private enum class Destino { INICIO, MAYOR_AHORRO, COMPARACION, CANASTAS, CANASTA, RECOMENDACION }
+private enum class Destino {
+    INICIO, MAYOR_AHORRO, COMPARACION, CANASTAS, CANASTA, RECOMENDACION, REPORTAR, COMUNIDAD, VERIFICAR, MAPA, CUENTA,
+}
+
+/** Aplica [f] a cada elemento de una lista en cualquier estado (carga, vacío, error se conservan). */
+private fun <A, B> UiState<List<A>>.mapLista(f: (A) -> B): UiState<List<B>> = when (this) {
+    is UiState.Success -> UiState.Success(data.map(f))
+    is UiState.Error -> this
+    UiState.Empty -> UiState.Empty
+    UiState.Idle -> UiState.Idle
+    UiState.Loading -> UiState.Loading
+}
 
 /** La lista de canastas con los textos que dibuja la pantalla. */
 private fun UiState<List<CanastaResumen>>.aUi(): UiState<List<CanastaResumenUi>> = when (this) {
@@ -91,6 +121,10 @@ fun MainFlow(usuario: Usuario?, cerrandoSesion: Boolean, onLogout: () -> Unit) {
     var canastaId by rememberSaveable { mutableIntStateOf(-1) }
     // Presentación que se está agregando a una canasta desde la búsqueda (-1 = diálogo cerrado).
     var agregandoId by rememberSaveable { mutableIntStateOf(-1) }
+    // Comunidad: pantalla a la que vuelve "Reportar precio", pestaña elegida y reporte que se verifica.
+    var regresoReporte by rememberSaveable { mutableStateOf(Destino.INICIO.name) }
+    var pestanaComunidad by rememberSaveable { mutableStateOf(PestanaComunidad.POR_VERIFICAR.name) }
+    var reporteId by rememberSaveable { mutableIntStateOf(-1) }
     var comercioNombre by rememberSaveable { mutableStateOf(FiltroComercio.TODOS.name) }
     var ordenNombre by rememberSaveable { mutableStateOf(OrdenOfertas.MAYOR_AHORRO.name) }
     val comercio = FiltroComercio.valueOf(comercioNombre)
@@ -124,6 +158,22 @@ fun MainFlow(usuario: Usuario?, cerrandoSesion: Boolean, onLogout: () -> Unit) {
         factory = viewModelFactory { initializer { CanastaViewModel(AppContainer.canastaRepository) } },
     )
     val canasta by canastaVm.state.collectAsStateWithLifecycle()
+
+    // ViewModel de la comunidad (reportar y verificar precios). Uno por cuenta, como el de canastas.
+    val comunidadVm: ComunidadViewModel = viewModel(
+        key = "comunidad-${usuario?.id ?: "invitado"}",
+        factory = viewModelFactory {
+            initializer { ComunidadViewModel(AppContainer.comunidadRepository, AppContainer.catalogRepository) }
+        },
+    )
+    val comunidad by comunidadVm.state.collectAsStateWithLifecycle()
+
+    // ViewModel de la cuenta (perfil, radio de búsqueda y contraseña). Uno por cuenta.
+    val cuentaVm: CuentaViewModel = viewModel(
+        key = "cuenta-${usuario?.id ?: "invitado"}",
+        factory = viewModelFactory { initializer { CuentaViewModel(AppContainer.cuentaRepository) } },
+    )
+    val cuenta by cuentaVm.state.collectAsStateWithLifecycle()
     val sesionIniciada = usuario != null
     // Indicador y animación del carrito en la barra inferior (como invitado no hay canastas).
     val numeroCanastas = if (sesionIniciada) canasta.numeroCanastas ?: 0 else 0
@@ -133,6 +183,13 @@ fun MainFlow(usuario: Usuario?, cerrandoSesion: Boolean, onLogout: () -> Unit) {
     val ubicacion by locationVm.state.collectAsStateWithLifecycle()
     val listado by comparisonVm.listado.collectAsStateWithLifecycle()
     val comparacion by comparisonVm.state.collectAsStateWithLifecycle()
+
+    // Cada búsqueda vuelve a pedir los precios aunque los productos sean los mismos: así un precio
+    // que la comunidad acaba de verificar aparece sin reiniciar la app.
+    fun nuevaBusqueda(texto: String) {
+        comparisonVm.olvidarListado()
+        searchVm.nuevaBusqueda(texto)
+    }
     val home = armarHome(search.resultados, listado)
     val uriHandler = LocalUriHandler.current
 
@@ -165,8 +222,35 @@ fun MainFlow(usuario: Usuario?, cerrandoSesion: Boolean, onLogout: () -> Unit) {
     // que la pantalla nunca muestre, ni un instante, la comparación de otra presentación.
     fun abrirComparacion(id: Int) {
         presentacionId = id
-        comparisonVm.cargar(id, ubicacion.ubicacion, ubicacion.radioKm)
+        // Forzada: si la comunidad verificó un precio desde la última vez, debe aparecer ya.
+        comparisonVm.cargar(id, ubicacion.ubicacion, ubicacion.radioKm, forzar = true)
         destino = Destino.COMPARACION
+    }
+
+    // Reportes por verificar cerca: se piden al entrar con sesión (para la tarjeta del Inicio) y cada
+    // vez que cambia la ubicación. En "Comunidad" también se piden los reportes propios.
+    LaunchedEffect(sesionIniciada, ubicacion.ubicacion, ubicacion.radioKm) {
+        if (sesionIniciada) comunidadVm.cargarPendientes(ubicacion.ubicacion, ubicacion.radioKm)
+    }
+    LaunchedEffect(destino, sesionIniciada) {
+        if (sesionIniciada && destino == Destino.COMUNIDAD) {
+            comunidadVm.cargarPendientes(ubicacion.ubicacion, ubicacion.radioKm)
+            comunidadVm.cargarMisReportes()
+        }
+    }
+    // En "Reportar precio", la lista de comercios cercanos sigue a la ubicación.
+    LaunchedEffect(destino, ubicacion.ubicacion, ubicacion.radioKm) {
+        if (destino == Destino.REPORTAR) comunidadVm.cargarComercios(ubicacion.ubicacion, ubicacion.radioKm)
+    }
+
+    // El perfil trae el radio de búsqueda guardado en la cuenta; en cuanto llega (o cambia en "Cuenta")
+    // se aplica a la búsqueda, el mapa, las canastas y la comunidad. Como invitado se queda en 3 km.
+    LaunchedEffect(sesionIniciada) {
+        if (sesionIniciada) cuentaVm.cargarPerfil()
+    }
+    val radioCuenta = (cuenta.perfil as? UiState.Success)?.data?.radioBusquedaKm
+    LaunchedEffect(radioCuenta) {
+        if (radioCuenta != null) locationVm.cambiarRadio(radioCuenta)
     }
 
     // Al entrar con sesión se cargan las canastas para que el carrito muestre cuántas hay desde el inicio.
@@ -219,18 +303,42 @@ fun MainFlow(usuario: Usuario?, cerrandoSesion: Boolean, onLogout: () -> Unit) {
 
     // Volver al Home deja la búsqueda en blanco, para que el Home muestre todos los productos.
     fun irAlInicio() {
-        searchVm.nuevaBusqueda("")
+        nuevaBusqueda("")
         destino = Destino.INICIO
+    }
+
+    // "Reportar precio" (botón + de la barra o desde una comparación, con el producto ya elegido).
+    fun abrirReporte(producto: Producto? = null, presentacion: Presentacion? = null) {
+        if (destino != Destino.REPORTAR) regresoReporte = destino.name
+        comunidadVm.iniciarReporte(producto, presentacion, ubicacion.ubicacion, ubicacion.radioKm)
+        destino = Destino.REPORTAR
+    }
+
+    // "Ubicación": el mapa usa las comparaciones de la búsqueda; si estaba filtrada (texto o categoría),
+    // se vuelve a buscar sin filtro para que el mapa considere todos los productos.
+    fun abrirMapa() {
+        if (search.consulta.isNotBlank() || search.categoriaId != null) nuevaBusqueda("")
+        destino = Destino.MAPA
+    }
+
+    fun abrirCuenta() {
+        destino = Destino.CUENTA
+    }
+
+    fun abrirComunidad(pestana: PestanaComunidad) {
+        pestanaComunidad = pestana.name
+        destino = Destino.COMUNIDAD
     }
 
     // "Buscar productos" desde una canasta: abre la búsqueda con todo el catálogo.
     fun buscarProductos() {
-        searchVm.nuevaBusqueda("")
+        nuevaBusqueda("")
         destino = Destino.MAYOR_AHORRO
     }
 
-    // Botón atrás de Android: Comparación -> Mayor ahorro -> Inicio y Recomendación -> Canasta ->
-    // Mis canastas -> Inicio. En el Inicio no se intercepta: el sistema cierra la app.
+    // Botón atrás de Android: Comparación -> Mayor ahorro -> Inicio; Recomendación -> Canasta ->
+    // Mis canastas -> Inicio; Verificar -> Comunidad -> Inicio; Reportar -> pantalla de origen.
+    // En el Inicio no se intercepta: el sistema cierra la app.
     ManejarAtras(enabled = destino != Destino.INICIO) {
         when (destino) {
             Destino.COMPARACION -> { destino = Destino.MAYOR_AHORRO }
@@ -238,6 +346,11 @@ fun MainFlow(usuario: Usuario?, cerrandoSesion: Boolean, onLogout: () -> Unit) {
             Destino.RECOMENDACION -> { destino = Destino.CANASTA }
             Destino.CANASTA -> { destino = Destino.CANASTAS }
             Destino.CANASTAS -> irAlInicio()
+            Destino.REPORTAR -> { destino = Destino.valueOf(regresoReporte) }
+            Destino.VERIFICAR -> { destino = Destino.COMUNIDAD }
+            Destino.COMUNIDAD -> irAlInicio()
+            Destino.MAPA -> irAlInicio()
+            Destino.CUENTA -> irAlInicio()
             Destino.INICIO -> Unit
         }
     }
@@ -272,20 +385,25 @@ fun MainFlow(usuario: Usuario?, cerrandoSesion: Boolean, onLogout: () -> Unit) {
             } else null,
             // El buscador del Home abre "Mayor ahorro" con lo que se escribió.
             onBuscar = { texto ->
-                searchVm.nuevaBusqueda(texto)
+                nuevaBusqueda(texto)
                 destino = Destino.MAYOR_AHORRO
             },
             onProductoClick = { nombre ->
-                searchVm.nuevaBusqueda(nombre)
+                nuevaBusqueda(nombre)
                 destino = Destino.MAYOR_AHORRO
             },
             onVerMayorAhorro = {
-                searchVm.nuevaBusqueda("")
+                nuevaBusqueda("")
                 destino = Destino.MAYOR_AHORRO
             },
             onCanasta = { abrirCanastas() },
             canastas = numeroCanastas,
             pulsoCanasta = pulsoCanasta,
+            onReportar = { abrirReporte() },
+            onMapa = { abrirMapa() },
+            onPerfil = { abrirCuenta() },
+            onComunidad = { abrirComunidad(PestanaComunidad.POR_VERIFICAR) },
+            porVerificar = (comunidad.pendientes as? UiState.Success)?.data?.size ?: 0,
         )
 
         Destino.MAYOR_AHORRO -> {
@@ -302,7 +420,10 @@ fun MainFlow(usuario: Usuario?, cerrandoSesion: Boolean, onLogout: () -> Unit) {
                 comercioElegido = if (comercio == FiltroComercio.TODOS) "Comercio" else comercio.etiqueta,
                 ordenElegido = orden.etiqueta,
                 consultaAplicada = search.consulta,
-                onBuscar = searchVm::buscar,
+                onBuscar = { texto ->
+                    comparisonVm.olvidarListado()
+                    searchVm.buscar(texto)
+                },
                 // "Cómo llegar" del comercio más barato de cada canal.
                 onUbicacion = { precio ->
                     val lat = precio.lat
@@ -314,6 +435,9 @@ fun MainFlow(usuario: Usuario?, cerrandoSesion: Boolean, onLogout: () -> Unit) {
                 onCanasta = { abrirCanastas() },
                 canastas = numeroCanastas,
                 pulsoCanasta = pulsoCanasta,
+                onReportar = { abrirReporte() },
+                onMapa = { abrirMapa() },
+                onPerfil = { abrirCuenta() },
                 onCategoria = { nombre ->
                     searchVm.elegirCategoria(search.categorias.firstOrNull { it.nombre == nombre }?.id)
                 },
@@ -345,6 +469,7 @@ fun MainFlow(usuario: Usuario?, cerrandoSesion: Boolean, onLogout: () -> Unit) {
                 onVolver = { destino = Destino.MAYOR_AHORRO },
                 onComoLlegar = { lat, lng -> comoLlegar(lat, lng) },
                 onReintentar = comparisonVm::actualizar,
+                onReportar = { abrirReporte(producto, presentacion) },
             )
         }
 
@@ -359,6 +484,9 @@ fun MainFlow(usuario: Usuario?, cerrandoSesion: Boolean, onLogout: () -> Unit) {
             onInicio = ::irAlInicio,
             canastas = numeroCanastas,
             pulsoCanasta = pulsoCanasta,
+            onReportar = { abrirReporte() },
+            onUbicacion = { abrirMapa() },
+            onPerfil = { abrirCuenta() },
         )
 
         Destino.CANASTA -> {
@@ -401,11 +529,135 @@ fun MainFlow(usuario: Usuario?, cerrandoSesion: Boolean, onLogout: () -> Unit) {
                 onReintentar = canastaVm::reintentarRecomendacion,
             )
         }
+
+        Destino.REPORTAR -> ReportarPrecioContent(
+            sesionIniciada = sesionIniciada,
+            productoElegido = comunidad.producto?.let { p -> comunidad.presentacion?.let { "${p.nombre} · ${it.etiqueta}" } },
+            busqueda = comunidad.busqueda,
+            resultados = comunidad.productos.mapLista { it.aProductoBusquedaUi() },
+            comercios = comunidad.comercios.mapLista { it.aComercioUi() },
+            comercioElegido = comunidad.ubicacionId,
+            precioTexto = comunidad.precioTexto,
+            errorPrecio = comunidad.errorPrecio,
+            enviando = comunidad.enviando,
+            puedeEnviar = comunidad.puedeEnviar,
+            faltante = comunidad.faltante,
+            onBusquedaChange = comunidadVm::onBusquedaChange,
+            onBuscar = comunidadVm::buscarProductos,
+            onElegirPresentacion = comunidadVm::elegirPresentacion,
+            onCambiarProducto = comunidadVm::cambiarProducto,
+            onElegirComercio = comunidadVm::elegirComercio,
+            onPrecioChange = comunidadVm::onPrecioChange,
+            // Al enviarse, se muestra en "Mis reportes" como pendiente.
+            onEnviar = { comunidadVm.enviar { abrirComunidad(PestanaComunidad.MIS_REPORTES) } },
+            onReintentarComercios = { comunidadVm.cargarComercios(ubicacion.ubicacion, ubicacion.radioKm) },
+            onIniciarSesion = onLogout,
+            onVolver = { destino = Destino.valueOf(regresoReporte) },
+        )
+
+        Destino.COMUNIDAD -> ComunidadContent(
+            sesionIniciada = sesionIniciada,
+            pestana = PestanaComunidad.valueOf(pestanaComunidad),
+            pendientes = comunidad.pendientes.mapLista { it.aPendienteUi() },
+            misReportes = comunidad.misReportes.mapLista { it.aMiReporteUi() },
+            onPestana = { pestanaComunidad = it.name },
+            onAbrirPendiente = { id ->
+                reporteId = id
+                destino = Destino.VERIFICAR
+            },
+            onReportar = { abrirReporte() },
+            onReintentar = {
+                comunidadVm.cargarPendientes(ubicacion.ubicacion, ubicacion.radioKm)
+                comunidadVm.cargarMisReportes()
+            },
+            onIniciarSesion = onLogout,
+            onVolver = ::irAlInicio,
+        )
+
+        Destino.VERIFICAR -> {
+            val pendiente = (comunidad.pendientes as? UiState.Success)?.data?.firstOrNull { it.reporteId == reporteId }
+            val id = reporteId
+            VerificarReporteContent(
+                reporte = pendiente?.aPendienteUi(),
+                votando = comunidad.votando,
+                onConfirmar = { comunidadVm.votar(id, confirma = true, precioObservado = null) { destino = Destino.COMUNIDAD } },
+                onRechazar = { precio -> comunidadVm.votar(id, confirma = false, precioObservado = precio) { destino = Destino.COMUNIDAD } },
+                onVolver = { destino = Destino.COMUNIDAD },
+            )
+        }
+
+        Destino.MAPA -> {
+            val resultados = search.resultados
+            val estadoMapa: UiState<List<ComercioMapaUi>> = when {
+                resultados is UiState.Error -> resultados
+                listado is UiState.Error -> listado as UiState.Error
+                resultados is UiState.Empty || listado is UiState.Empty -> UiState.Empty
+                resultados is UiState.Success && listado is UiState.Success -> {
+                    val datos = datosDe(resultados.data, (listado as UiState.Success).data)
+                    val destacados = comerciosDestacados(datos).map { it.aComercioMapaUi() }
+                    if (destacados.isEmpty()) UiState.Empty else UiState.Success(destacados)
+                }
+                else -> UiState.Loading
+            }
+            val productos = (resultados as? UiState.Success)?.data?.size
+            MapaContent(
+                centro = ubicacion.ubicacion,
+                radioKm = ubicacion.radioKm,
+                origen = if (ubicacion.origen == OrigenUbicacion.UBICACION_ACTUAL) "Mi ubicación actual" else "Centro de Morelia",
+                estado = estadoMapa,
+                basadoEn = productos?.let { if (it == 1) "según 1 producto" else "según $it productos" },
+                onComoLlegar = { lat, lng -> comoLlegar(lat, lng) },
+                onReintentar = {
+                    if (search.resultados is UiState.Error) searchVm.reintentar() else comparisonVm.reintentarListado()
+                },
+                onInicio = ::irAlInicio,
+                onReportar = { abrirReporte() },
+                onCanasta = { abrirCanastas() },
+                onPerfil = { abrirCuenta() },
+                canastas = numeroCanastas,
+                pulsoCanasta = pulsoCanasta,
+            )
+        }
+
+        Destino.CUENTA -> CuentaContent(
+            sesionIniciada = sesionIniciada,
+            perfil = when (val p = cuenta.perfil) {
+                is UiState.Success -> UiState.Success(p.data.aPerfilUi())
+                is UiState.Error -> p
+                UiState.Empty -> UiState.Empty
+                UiState.Idle, UiState.Loading -> UiState.Loading
+            },
+            radioKm = ubicacion.radioKm,
+            guardandoRadio = cuenta.guardandoRadio,
+            cambiandoContrasena = cuenta.cambiandoContrasena,
+            errorContrasenaActual = cuenta.errorContrasenaActual,
+            cerrandoSesion = cerrandoSesion,
+            onRadio = cuentaVm::cambiarRadio,
+            onCambiarContrasena = { actual, nueva, alTerminar -> cuentaVm.cambiarContrasena(actual, nueva, alTerminar) },
+            onLimpiarErrorContrasena = cuentaVm::limpiarErrorContrasena,
+            onMisCanastas = { abrirCanastas() },
+            onMisReportes = { abrirComunidad(PestanaComunidad.MIS_REPORTES) },
+            onCerrarSesion = onLogout,
+            onIniciarSesion = onLogout,
+            onReintentar = cuentaVm::cargarPerfil,
+            onInicio = ::irAlInicio,
+            onUbicacion = { abrirMapa() },
+            onReportar = { abrirReporte() },
+            onCanasta = { abrirCanastas() },
+            canastas = numeroCanastas,
+            pulsoCanasta = pulsoCanasta,
+        )
     }
 
     AvisoTemporal(
-        mensaje = canasta.aviso,
-        onOcultar = canastaVm::avisoMostrado,
+        mensaje = canasta.aviso ?: comunidad.aviso ?: cuenta.aviso,
+        onOcultar = {
+            when {
+                canasta.aviso != null -> canastaVm.avisoMostrado()
+                comunidad.aviso != null -> comunidadVm.avisoMostrado()
+                else -> cuentaVm.avisoMostrado()
+            }
+        },
         modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 110.dp),
     )
 

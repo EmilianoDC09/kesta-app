@@ -1,3 +1,4 @@
+import java.util.Properties
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -7,7 +8,8 @@ plugins {
 
 kotlin {
     compilerOptions {
-        jvmTarget = JvmTarget.JVM_11
+        // Igual que el modulo shared (Java 17, por maps-compose).
+        jvmTarget = JvmTarget.JVM_17
     }
 }
 dependencies {
@@ -24,6 +26,19 @@ dependencies {
 val releaseApiBaseUrl: String = providers.gradleProperty("kesta.api.baseUrl.release")
     .getOrElse("https://configurar-servidor-piloto.invalid/api/v1/")
 
+// Clave de Google Maps ("Maps SDK for Android"). Va en local.properties, que no se sube a git:
+//   MAPS_API_KEY=tu_clave
+// Sin clave la app compila y funciona, pero el mapa se ve en gris (sin calles).
+// Nota: en un script de Gradle, "java" es la extension de Gradle, no el paquete; por eso Properties se importa arriba.
+val mapsApiKey: String = run {
+    val localProperties = rootProject.file("local.properties")
+    val propiedades = Properties()
+    if (localProperties.exists()) {
+        localProperties.inputStream().use { entrada -> propiedades.load(entrada) }
+    }
+    propiedades.getProperty("MAPS_API_KEY", "")
+}
+
 android {
     namespace = "com.kesta.app"
     compileSdk = libs.versions.android.compileSdk.get().toInt()
@@ -34,6 +49,7 @@ android {
         targetSdk = libs.versions.android.targetSdk.get().toInt()
         versionCode = 1
         versionName = "1.0"
+        manifestPlaceholders["MAPS_API_KEY"] = mapsApiKey
     }
     packaging {
         resources {
@@ -56,8 +72,8 @@ android {
         }
     }
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_11
-        targetCompatibility = JavaVersion.VERSION_11
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
     }
     buildFeatures {
         compose = true

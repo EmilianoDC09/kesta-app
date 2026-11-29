@@ -10,6 +10,11 @@
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
 
+        <!-- Clave de Google Maps: se toma de MAPS_API_KEY en local.properties (ver androidApp/build.gradle.kts). -->
+        <meta-data
+            android:name="com.google.android.geo.API_KEY"
+            android:value="${MAPS_API_KEY}" />
+
         <activity
             android:exported="true"
             android:name=".MainActivity">

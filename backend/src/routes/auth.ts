@@ -103,14 +103,57 @@ auth.post('/logout', requiereAuth, async (req, res) => {
 
 // AUT-05 (montado tambien en /usuarios/perfil)
 export const perfil = Router();
-perfil.get('/perfil', requiereAuth, async (req, res) => {
+
+async function leerPerfil(usuarioId: number) {
   const u = await queryOne(
     `SELECT u.id, u.nombre, u.email AS correo, u.rol, u.ciudad_id AS "ciudadId", c.nombre AS ciudad, u.radio_busqueda_km AS "radioBusquedaKm",
             u.fecha_registro AS "fechaRegistro"
      FROM usuarios u LEFT JOIN ciudades c ON c.id = u.ciudad_id WHERE u.id = $1`,
-    [req.usuario!.id],
+    [usuarioId],
   );
   if (!u) throw new AppError(401, 'no_autenticado', 'El usuario ya no existe');
-  res.json(u);
+  return u;
+}
+
+perfil.get('/perfil', requiereAuth, async (req, res) => {
+  res.json(await leerPerfil(req.usuario!.id));
+});
+
+// AUT-06: preferencias de la cuenta. Por ahora solo el radio de busqueda (km) que usa la app por defecto
+// en la busqueda, el mapa, las canastas y la comunidad.
+const preferenciasSchema = z.object({ radioBusquedaKm: z.number().int().min(1).max(50) });
+
+perfil.patch('/perfil', requiereAuth, async (req, res) => {
+  const b = parse(preferenciasSchema, req.body);
+  await query('UPDATE usuarios SET radio_busqueda_km = $2 WHERE id = $1', [req.usuario!.id, b.radioBusquedaKm]);
+  res.json(await leerPerfil(req.usuario!.id));
+});
+
+// AUT-07: cambiar contrasena. Exige la actual, revoca todas las sesiones (refresh tokens) del usuario y
+// entrega tokens nuevos para la sesion desde la que se hizo el cambio.
+// La contrasena actual incorrecta responde 422 y no 401: un 401 haria que la app intentara renovar la sesion.
+const contrasenaSchema = z.object({
+  actual: z.string().min(1),
+  nueva: z.string().min(8, 'minimo 8 caracteres').max(128),
+});
+
+perfil.put('/contrasena', limiteAuth, requiereAuth, async (req, res) => {
+  const b = parse(contrasenaSchema, req.body);
+  if (b.actual === b.nueva) throw new AppError(422, 'validacion', 'La contrasena nueva debe ser distinta de la actual');
+  const uid = req.usuario!.id;
+  const u = await queryOne<{ password_hash: string; rol: 'usuario' | 'moderador' | 'admin' }>(
+    'SELECT password_hash, rol FROM usuarios WHERE id = $1',
+    [uid],
+  );
+  if (!u) throw new AppError(401, 'no_autenticado', 'El usuario ya no existe');
+  if (!(await bcrypt.compare(b.actual, u.password_hash))) {
+    throw new AppError(422, 'contrasena_incorrecta', 'La contrasena actual no es correcta');
+  }
+  const hash = await bcrypt.hash(b.nueva, 10);
+  await transaccion(async (c) => {
+    await c.query('UPDATE usuarios SET password_hash = $2 WHERE id = $1', [uid, hash]);
+    await c.query('UPDATE refresh_tokens SET revocado = TRUE WHERE usuario_id = $1 AND NOT revocado', [uid]);
+  });
+  res.json(await emitirTokens(uid, u.rol));
 });
 

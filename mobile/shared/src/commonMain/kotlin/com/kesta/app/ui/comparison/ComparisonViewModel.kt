@@ -50,12 +50,18 @@ class ComparisonViewModel(
 
     /**
      * Carga la comparación. Si ya se pidió exactamente lo mismo y no falló, no se repite
-     * (por ejemplo, al girar la pantalla). Para forzar una nueva carga, usa [actualizar].
+     * (por ejemplo, al girar la pantalla), salvo con [forzar]: al abrir la pantalla se fuerza para
+     * que un precio recién verificado por la comunidad aparezca sin reiniciar la app.
      */
-    fun cargar(presentacionId: Int, origen: Location, radioKm: Int) {
+    fun cargar(presentacionId: Int, origen: Location, radioKm: Int, forzar: Boolean = false) {
         val consulta = Consulta(presentacionId, origen, radioKm)
-        if (consulta == ultima && _state.value !is UiState.Error) return
+        if (!forzar && consulta == ultima && _state.value !is UiState.Error) return
         lanzar(consulta)
+    }
+
+    /** Hace que la próxima [cargarListado] pida los precios aunque los productos no hayan cambiado. */
+    fun olvidarListado() {
+        ultimaListado = null
     }
 
     /** Vuelve a pedir la última comparación: sirve para "Reintentar" y para refrescar. */

@@ -109,6 +109,7 @@ reportes.get('/pendientes', async (req, res) => {
   const rows = await query(
     `WITH q AS (SELECT ST_SetSRID(ST_MakePoint($3::float8, $2::float8), 4326)::geography AS pt)
      SELECT p.id AS "reporteId", p.precio, p.fecha_obtencion AS "observadoEn", pres.id AS "presentacionId", pr.nombre AS producto, m.nombre AS marca,
+            pres.cantidad AS contenido, un.abreviatura AS unidad, lower(c.tipo) AS canal,
             c.nombre AS comercio, u.id AS "ubicacionId", u.direccion, round((ST_Distance(u.ubicacion, q.pt) / 1000.0)::numeric, 2)::float8 AS "distanciaKm",
             (SELECT count(*)::int FROM verificaciones_precio v WHERE v.precio_id = p.id AND v.resultado = 'confirma') AS confirmaciones,
             (SELECT count(*)::int FROM verificaciones_precio v WHERE v.precio_id = p.id AND v.resultado = 'refuta') AS refutaciones
@@ -117,9 +118,11 @@ reportes.get('/pendientes', async (req, res) => {
      JOIN ubicaciones_comercio u ON u.id = p.ubicacion_id
      JOIN comercios c ON c.id = p.comercio_id
      JOIN presentaciones pres ON pres.id = p.presentacion_id JOIN productos pr ON pr.id = pres.producto_id JOIN marcas m ON m.id = pres.marca_id
+     JOIN unidades un ON un.id = pres.unidad_id
      CROSS JOIN q
      WHERE p.estado_verificacion = 'Pendiente' AND p.usuario_id <> $1
-       AND u.estado_verificacion = 'Verificada'
+       -- Misma visibilidad que la comparacion (PRE-01): informal solo verificada, formal si no fue rechazada.
+       AND ((c.tipo = 'Informal' AND u.estado_verificacion = 'Verificada') OR (c.tipo = 'Formal' AND u.estado_verificacion <> 'Rechazada'))
        AND ST_DWithin(u.ubicacion, q.pt, $4::float8)
        AND NOT EXISTS (SELECT 1 FROM verificaciones_precio v WHERE v.precio_id = p.id AND v.usuario_id = $1)
      ORDER BY p.fecha_obtencion DESC LIMIT $5`,
@@ -134,7 +137,8 @@ const votoSchema = z.object({
   comentario: z.string().trim().max(300).optional(),
 });
 
-// COM-05
+// COM-05: se publica con N confirmaciones de usuarios distintos al autor y se descarta con N rechazos
+// (N = VERIFICACION_CONFIRMACIONES / VERIFICACION_REFUTACIONES, 2 por defecto).
 reportes.post('/:reporteId/verificaciones', limiteEscrituraComunidad, async (req, res) => {
   const id = idParam(req.params.reporteId, 'reporteId');
   const b = parse(votoSchema, req.body);
@@ -173,11 +177,10 @@ reportes.post('/:reporteId/verificaciones', limiteEscrituraComunidad, async (req
       await c.query(`UPDATE precios SET estado_verificacion = 'Activo' WHERE id = $1`, [id]);
       estado = 'aprobado';
     } else if (cnt.ref >= config.verificacion.refutaciones) {
-      await c.query(
-        `INSERT INTO cola_moderacion (tipo, precio_id, reportado_por, motivo) VALUES ('reporte_precio', $1, $2, 'refutado_por_comunidad') ON CONFLICT (precio_id) WHERE tipo = 'reporte_precio' AND estado = 'pendiente' DO NOTHING`,
-        [id, uid],
-      );
-      estado = 'en_moderacion';
+      // Contrato (tarea 4): con N rechazos el reporte se descarta. Queda 'Rechazado', con lo que ya no
+      // aparece en pendientes, no se puede seguir votando y nunca entra a la comparacion.
+      await c.query(`UPDATE precios SET estado_verificacion = 'Rechazado' WHERE id = $1`, [id]);
+      estado = 'rechazado';
     }
     return { estado, confirmaciones: cnt.conf as number, refutaciones: cnt.ref as number, presentacionId: p.presentacion_id as number };
   });
