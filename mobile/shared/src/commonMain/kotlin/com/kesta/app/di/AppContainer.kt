@@ -10,6 +10,10 @@ import com.kesta.app.data.auth.createApiClient
 import com.kesta.app.data.canasta.CanastaRepository
 import com.kesta.app.data.canasta.KtorCanastaRepository
 import com.kesta.app.data.catalog.CatalogRepository
+import com.kesta.app.data.comunidad.ComunidadRepository
+import com.kesta.app.data.cuenta.CuentaRepository
+import com.kesta.app.data.cuenta.KtorCuentaRepository
+import com.kesta.app.data.comunidad.KtorComunidadRepository
 import com.kesta.app.data.catalog.KtorCatalogRepository
 import com.kesta.app.data.comparison.KtorPriceRepository
 import com.kesta.app.data.comparison.PriceRepository
@@ -47,5 +51,11 @@ object AppContainer {
     }
     val canastaRepository: CanastaRepository by lazy {
         KtorCanastaRepository(apiClient)
+    }
+    val comunidadRepository: ComunidadRepository by lazy {
+        KtorComunidadRepository(apiClient)
+    }
+    val cuentaRepository: CuentaRepository by lazy {
+        KtorCuentaRepository(apiClient, tokenStore)
     }
 }

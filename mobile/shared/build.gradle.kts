@@ -24,7 +24,9 @@ kotlin {
        compileSdk = libs.versions.android.compileSdk.get().toInt()
        minSdk = libs.versions.android.minSdk.get().toInt()
        compilerOptions {
-           jvmTarget = JvmTarget.JVM_11
+           // 17 y no 11: maps-compose 9 esta compilada para Java 17 y sus funciones inline
+           // (rememberCameraPositionState, etc.) no se pueden copiar en codigo compilado para Java 11.
+           jvmTarget = JvmTarget.JVM_17
        }
        androidResources {
            enable = true
@@ -45,6 +47,7 @@ kotlin {
             implementation(libs.ktor.client.okhttp)
             implementation(libs.androidx.core.ktx)
             implementation(libs.androidx.activity.compose)
+            implementation(libs.maps.compose)
         }
         iosMain.dependencies{
             implementation(libs.ktor.client.darwin)

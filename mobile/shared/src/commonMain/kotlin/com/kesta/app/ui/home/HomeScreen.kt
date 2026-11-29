@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Notifications
@@ -140,6 +141,10 @@ fun HomeContent(
     onProductoClick: (String) -> Unit = {},
     onMapa: () -> Unit = {},
     onReportar: () -> Unit = {},
+    /** Abre "Comunidad" (precios por verificar). Null = no se muestra la tarjeta. */
+    onComunidad: (() -> Unit)? = null,
+    /** Reportes de otros usuarios esperando confirmación cerca del usuario. */
+    porVerificar: Int = 0,
     onCanasta: () -> Unit = {},
     /** Número de canastas para el indicador del carrito. */
     canastas: Int = 0,
@@ -178,6 +183,7 @@ fun HomeContent(
                         .padding(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 120.dp),
                     verticalArrangement = Arrangement.spacedBy(22.dp),
                 ) {
+                    if (onComunidad != null) TarjetaComunidad(porVerificar, onComunidad)
                     if (ofertas.isNotEmpty()) {
                         Seccion("Mayor ahorro", onVerMas = onVerMayorAhorro) {
                             FilaDesplazable { ofertas.forEach { OfertaCard(it) } }
@@ -352,6 +358,42 @@ private fun Modifier.tarjeta() = this
     .clip(FormaTarjeta)
     .background(Color.White)
     .border(1.dp, KestaBorder, FormaTarjeta)
+
+/** Acceso a "Comunidad": cuántos precios esperan confirmación cerca del usuario. */
+@Composable
+private fun TarjetaComunidad(porVerificar: Int, onClick: () -> Unit) {
+    val titulo = when (porVerificar) {
+        0 -> "Comunidad Kesta"
+        1 -> "1 precio por verificar cerca de ti"
+        else -> "$porVerificar precios por verificar cerca de ti"
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(FormaTarjeta)
+            .background(KestaGreen)
+            .clickable(onClick = onClick)
+            .padding(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.size(40.dp).clip(CircleShape).background(Color.White.copy(alpha = 0.2f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = Color.White)
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(titulo, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            Text(
+                "Confirma o rechaza precios reportados por otros usuarios",
+                color = Color.White.copy(alpha = 0.8f),
+                fontSize = 12.sp,
+            )
+        }
+        Icon(Icons.AutoMirrored.Filled.ArrowForward, contentDescription = null, tint = Color.White)
+    }
+}
 
 @Composable
 private fun Seccion(

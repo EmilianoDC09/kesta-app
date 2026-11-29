@@ -79,6 +79,9 @@ fun CanastasContent(
     canastas: Int = 0,
     /** Sube al agregar un producto a una canasta: anima el carrito. */
     pulsoCanasta: Int = 0,
+    onReportar: () -> Unit = {},
+    onUbicacion: () -> Unit = {},
+    onPerfil: () -> Unit = {},
 ) {
     SystemBarsIcons(lightIcons = true)
     var creando by rememberSaveable { mutableStateOf(false) }
@@ -115,10 +118,10 @@ fun CanastasContent(
                     modifier = Modifier.align(Alignment.BottomCenter),
                     selected = KestaTab.CANASTA,
                     onInicio = onInicio,
-                    onUbicacion = {},
-                    onReportar = {},
+                    onUbicacion = onUbicacion,
+                    onReportar = onReportar,
                     onCanasta = {},
-                    onPerfil = {},
+                    onPerfil = onPerfil,
                     canastas = canastas,
                     pulsoCanasta = pulsoCanasta,
                 )

@@ -1,9 +1,14 @@
+import 'dotenv/config';
 import { defineConfig } from 'vitest/config';
+import { urlDePruebas } from './tests/base-de-pruebas';
 
 export default defineConfig({
   test: {
+    // Crea kesta_test si no existe, con las credenciales del .env.
+    globalSetup: ['./tests/base-de-pruebas.ts'],
     env: {
-      DATABASE_URL: process.env.TEST_DATABASE_URL ?? 'postgres://postgres:postgres@localhost:5432/kesta_test',
+      // Mismas credenciales que DATABASE_URL del .env pero en la base kesta_test (ver tests/base-de-pruebas.ts).
+      DATABASE_URL: urlDePruebas(),
       JWT_SECRET: 'secreto-de-pruebas',
       VERIFICACION_CONFIRMACIONES: '2',
       VERIFICACION_REFUTACIONES: '2',

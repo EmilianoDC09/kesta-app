@@ -68,6 +68,8 @@ fun ComparacionDetalleContent(
     onComoLlegar: (lat: Double, lng: Double) -> Unit,
     onReintentar: () -> Unit,
     modifier: Modifier = Modifier,
+    /** "¿Viste otro precio?": abre el reporte de precio con este producto ya elegido. */
+    onReportar: (() -> Unit)? = null,
 ) {
     SystemBarsIcons(lightIcons = true)
     val datos = (estado as? UiState.Success)?.data
@@ -106,7 +108,7 @@ fun ComparacionDetalleContent(
                         ) { Text("Reintentar") }
                     }
 
-                    is UiState.Success -> Detalle(estado.data, onComoLlegar)
+                    is UiState.Success -> Detalle(estado.data, onComoLlegar, onReportar)
                 }
             }
         }
@@ -140,7 +142,11 @@ private fun Encabezado(titulo: String, subtitulo: String, onVolver: () -> Unit) 
 }
 
 @Composable
-private fun Detalle(detalle: DetalleComparacionUi, onComoLlegar: (Double, Double) -> Unit) {
+private fun Detalle(
+    detalle: DetalleComparacionUi,
+    onComoLlegar: (Double, Double) -> Unit,
+    onReportar: (() -> Unit)?,
+) {
     LazyColumn(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -165,6 +171,16 @@ private fun Detalle(detalle: DetalleComparacionUi, onComoLlegar: (Double, Double
         }
         items(detalle.comercios) { comercio ->
             ComercioFila(comercio, onComoLlegar = { onComoLlegar(comercio.lat, comercio.lng) })
+        }
+        if (onReportar != null) {
+            item {
+                OutlinedButton(
+                    onClick = onReportar,
+                    shape = KestaControlShape,
+                    border = BorderStroke(1.dp, KestaGreen),
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                ) { Text("¿Viste otro precio? Repórtalo", color = KestaGreen, fontWeight = FontWeight.Bold) }
+            }
         }
     }
 }

@@ -12,14 +12,14 @@ npm install
 npm run db:migrate            # aplica db/migrations/*.sql (necesita las extensiones postgis y unaccent)
 npm run db:seed               # SOLO desarrollo: borra todo y carga datos de prueba ficticios
 npm run dev
-npm test                      # pruebas de integracion; usan la base kesta_test (TEST_DATABASE_URL)
+npm test                      # pruebas de integracion en la base kesta_test (se crea sola; ver abajo)
 ```
 
 ### Opcion A: PostgreSQL instalado en Windows (pgAdmin)
 
 1. Instala PostGIS con Stack Builder (Spatial Extensions > PostGIS). `unaccent` ya viene incluida.
 2. En pgAdmin crea las bases `kesta_bd` y `kesta_test`. El puerto real se confirma con `SHOW port;` en el Query Tool.
-3. Pon ese puerto en `DATABASE_URL`. Para las pruebas, define `TEST_DATABASE_URL` (en PowerShell: `$env:TEST_DATABASE_URL="postgres://postgres:TU_PASSWORD@localhost:PUERTO/kesta_test"`).
+3. Pon ese puerto en `DATABASE_URL`. Las pruebas usan las mismas credenciales con la base `kesta_test` y la crean si no existe; solo define `TEST_DATABASE_URL` si quieres otra base (su nombre debe contener "test", porque las pruebas borran todos los datos).
 4. No ejecutes `BD_KESTA.txt`: el esquema lo crean las migraciones. Si la base ya tiene tablas de ese script, recrea la base vacia antes de migrar.
 5. Si el backend corre dentro de WSL y PostgreSQL en Windows, `localhost` no llega a Windows: activa `networkingMode=mirrored` en `.wslconfig`.
 
@@ -64,7 +64,7 @@ No implementados: COM-01 (foto de evidencia), ING-02/03/05/06 (scraping e ingest
 ## Decisiones que el equipo debe revisar
 
 1. **Modelo de precios.** Un precio es un snapshot (nunca se actualiza el importe). El vigente es el mas reciente por presentacion, comercio y ubicacion. `precios.ubicacion_id` NULL = precio de cadena (scraping/Profeco, aplica a todas sus sucursales); con valor = observado en una ubicacion concreta.
-2. **Reporte comunitario = fila de `precios` con estado `Pendiente`.** Se publica (`Activo`) con `VERIFICACION_CONFIRMACIONES` confirmaciones de usuarios distintos al autor (por defecto 2) o por aprobacion de un moderador. Con `VERIFICACION_REFUTACIONES` refutaciones pasa a la cola de moderacion. Los precios atipicos (<40% o >250% de la mediana de 30 dias) van directo a la cola.
+2. **Reporte comunitario = fila de `precios` con estado `Pendiente`.** Se publica (`Activo`) con `VERIFICACION_CONFIRMACIONES` confirmaciones de usuarios distintos al autor (por defecto 2) o por aprobacion de un moderador. Con `VERIFICACION_REFUTACIONES` refutaciones (por defecto 2) se descarta: queda `Rechazado`, sale de pendientes y ya no se puede votar. Los precios atipicos (<40% o >250% de la mediana de 30 dias) van directo a la cola.
 3. **Visibilidad.** En CAT-05 (comercios cercanos) solo aparecen ubicaciones `Verificada`, formales o informales. En CAT-06, precios (PRE-*), canastas y COM-04 se mantiene la regla anterior: informal solo si esta `Verificada`; formal si no esta `Rechazada`. Esa diferencia es deliberada y debe revisarse (ver pendientes).
 4. **Desactualizado.** Cada respuesta de precio trae `desactualizado` segun la antiguedad por tipo de fuente (`VIGENCIA_DIAS_*`). No se ocultan: se marcan.
 5. **Comparacion formal vs informal** usa medianas, no promedios, y avisa cuando falta uno de los canales.
