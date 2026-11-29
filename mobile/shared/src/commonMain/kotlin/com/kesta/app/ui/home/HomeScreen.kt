@@ -186,7 +186,7 @@ fun HomeContent(
                     if (onComunidad != null) TarjetaComunidad(porVerificar, onComunidad)
                     if (ofertas.isNotEmpty()) {
                         Seccion("Mayor ahorro", onVerMas = onVerMayorAhorro) {
-                            FilaDesplazable { ofertas.forEach { OfertaCard(it) } }
+                            FilaDesplazable { ofertas.forEach { OfertaCard(it, onProductoClick) } }
                         }
                     }
                     if (alertas.isNotEmpty()) {
@@ -427,9 +427,14 @@ private fun FilaDesplazable(contenido: @Composable () -> Unit) {
 }
 
 @Composable
-private fun OfertaCard(oferta: OfertaUi) {
+private fun OfertaCard(oferta: OfertaUi, onClick: (String) -> Unit) {
+    // Igual que "Productos frecuentes": busca el producto y abre el buscador (Mayor ahorro) con el resultado.
     Column(
-        modifier = Modifier.width(140.dp).tarjeta().padding(10.dp),
+        modifier = Modifier
+            .width(140.dp)
+            .tarjeta()
+            .clickable { onClick(oferta.nombre) }
+            .padding(10.dp),
         verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
         Text(oferta.icono, fontSize = 26.sp)
