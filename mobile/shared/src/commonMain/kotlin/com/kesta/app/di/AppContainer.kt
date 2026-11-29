@@ -7,6 +7,8 @@ import com.kesta.app.data.auth.KtorSessionRepository
 import com.kesta.app.data.auth.SessionRepository
 import com.kesta.app.data.auth.TokenStore
 import com.kesta.app.data.auth.createApiClient
+import com.kesta.app.data.canasta.CanastaRepository
+import com.kesta.app.data.canasta.KtorCanastaRepository
 import com.kesta.app.data.catalog.CatalogRepository
 import com.kesta.app.data.catalog.KtorCatalogRepository
 import com.kesta.app.data.comparison.KtorPriceRepository
@@ -42,5 +44,8 @@ object AppContainer {
     }
     val priceRepository: PriceRepository by lazy {
         KtorPriceRepository(apiClient)
+    }
+    val canastaRepository: CanastaRepository by lazy {
+        KtorCanastaRepository(apiClient)
     }
 }

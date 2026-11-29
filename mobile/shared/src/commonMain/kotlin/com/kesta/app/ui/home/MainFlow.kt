@@ -1,5 +1,8 @@
 package com.kesta.app.ui.home
 
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -8,7 +11,10 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
@@ -18,7 +24,20 @@ import com.kesta.app.data.location.Location
 import com.kesta.app.data.location.rememberLocationProvider
 import com.kesta.app.data.location.rememberPermisoUbicacion
 import com.kesta.app.data.auth.Usuario
+import com.kesta.app.data.canasta.CanastaResumen
 import com.kesta.app.di.AppContainer
+import com.kesta.app.ui.canasta.AgregarACanastaDialog
+import com.kesta.app.ui.canasta.AvisoTemporal
+import com.kesta.app.ui.canasta.CanastaDetalleContent
+import com.kesta.app.ui.canasta.CanastaDetalleUi
+import com.kesta.app.ui.canasta.CanastaResumenUi
+import com.kesta.app.ui.canasta.CanastaViewModel
+import com.kesta.app.ui.canasta.CanastasContent
+import com.kesta.app.ui.canasta.RecomendacionContent
+import com.kesta.app.ui.canasta.RecomendacionUi
+import com.kesta.app.ui.canasta.aCanastaDetalleUi
+import com.kesta.app.ui.canasta.aCanastaResumenUi
+import com.kesta.app.ui.canasta.armarRecomendacion
 import com.kesta.app.ui.components.ManejarAtras
 import com.kesta.app.ui.comparison.ComparacionDetalleContent
 import com.kesta.app.ui.comparison.ComparisonViewModel
@@ -35,7 +54,15 @@ import com.kesta.app.ui.ofertas.urlDeRuta
 import com.kesta.app.ui.search.SearchViewModel
 
 /** Las pantallas entre las que se puede navegar. */
-private enum class Destino { INICIO, MAYOR_AHORRO, COMPARACION }
+private enum class Destino { INICIO, MAYOR_AHORRO, COMPARACION, CANASTAS, CANASTA, RECOMENDACION }
+
+/** La lista de canastas con los textos que dibuja la pantalla. */
+private fun UiState<List<CanastaResumen>>.aUi(): UiState<List<CanastaResumenUi>> = when (this) {
+    is UiState.Success -> UiState.Success(data.map { it.aCanastaResumenUi() })
+    is UiState.Error -> this
+    UiState.Empty -> UiState.Empty
+    UiState.Idle, UiState.Loading -> UiState.Loading
+}
 
 /**
  * Guarda la pantalla actual como texto ("INICIO" o "MAYOR_AHORRO") para que, al girar el teléfono,
@@ -60,6 +87,10 @@ fun MainFlow(usuario: Usuario?, cerrandoSesion: Boolean, onLogout: () -> Unit) {
     var destino by rememberSaveable(stateSaver = DestinoSaver) { mutableStateOf(Destino.INICIO) }
     // Presentación que se está comparando en la pantalla de comparación (-1 = ninguna).
     var presentacionId by rememberSaveable { mutableIntStateOf(-1) }
+    // Canasta abierta en el detalle y la recomendación (-1 = ninguna).
+    var canastaId by rememberSaveable { mutableIntStateOf(-1) }
+    // Presentación que se está agregando a una canasta desde la búsqueda (-1 = diálogo cerrado).
+    var agregandoId by rememberSaveable { mutableIntStateOf(-1) }
     var comercioNombre by rememberSaveable { mutableStateOf(FiltroComercio.TODOS.name) }
     var ordenNombre by rememberSaveable { mutableStateOf(OrdenOfertas.MAYOR_AHORRO.name) }
     val comercio = FiltroComercio.valueOf(comercioNombre)
@@ -86,6 +117,17 @@ fun MainFlow(usuario: Usuario?, cerrandoSesion: Boolean, onLogout: () -> Unit) {
     val comparisonVm: ComparisonViewModel = viewModel(
         factory = viewModelFactory { initializer { ComparisonViewModel(AppContainer.priceRepository) } },
     )
+
+    // ViewModel de las canastas. Una instancia por cuenta: al cambiar de usuario no quedan datos del anterior.
+    val canastaVm: CanastaViewModel = viewModel(
+        key = "canastas-${usuario?.id ?: "invitado"}",
+        factory = viewModelFactory { initializer { CanastaViewModel(AppContainer.canastaRepository) } },
+    )
+    val canasta by canastaVm.state.collectAsStateWithLifecycle()
+    val sesionIniciada = usuario != null
+    // Indicador y animación del carrito en la barra inferior (como invitado no hay canastas).
+    val numeroCanastas = if (sesionIniciada) canasta.numeroCanastas ?: 0 else 0
+    val pulsoCanasta = canasta.productosAgregados
 
     val search by searchVm.state.collectAsStateWithLifecycle()
     val ubicacion by locationVm.state.collectAsStateWithLifecycle()
@@ -127,6 +169,44 @@ fun MainFlow(usuario: Usuario?, cerrandoSesion: Boolean, onLogout: () -> Unit) {
         destino = Destino.COMPARACION
     }
 
+    // Al entrar con sesión se cargan las canastas para que el carrito muestre cuántas hay desde el inicio.
+    LaunchedEffect(sesionIniciada) {
+        if (sesionIniciada) canastaVm.cargarLista()
+    }
+
+    // Canastas: la lista se recarga cada vez que se entra (el número de productos pudo cambiar) y la
+    // canasta abierta se pide al entrar a su detalle o a su recomendación.
+    LaunchedEffect(destino, canastaId, sesionIniciada) {
+        if (sesionIniciada) {
+            if (destino == Destino.CANASTAS) canastaVm.cargarLista()
+            val enCanasta = destino == Destino.CANASTA || destino == Destino.RECOMENDACION
+            if (enCanasta && canastaId >= 0) canastaVm.abrir(canastaId)
+        }
+    }
+    // La recomendación se pide al entrar y cada vez que cambia la ubicación o el radio. Si la canasta
+    // no cambió desde la última vez, el ViewModel no la repite.
+    LaunchedEffect(destino, canastaId, ubicacion.ubicacion, ubicacion.radioKm) {
+        if (destino == Destino.RECOMENDACION && canastaId >= 0) {
+            canastaVm.recomendar(ubicacion.ubicacion, ubicacion.radioKm)
+        }
+    }
+
+    fun abrirCanastas() {
+        destino = Destino.CANASTAS
+    }
+
+    fun abrirCanasta(id: Int) {
+        canastaId = id
+        canastaVm.abrir(id)
+        destino = Destino.CANASTA
+    }
+
+    // "Agregar a canasta" desde la búsqueda: abre el diálogo y trae las canastas para elegir una.
+    fun agregarACanasta(presentacion: Int) {
+        agregandoId = presentacion
+        if (sesionIniciada) canastaVm.cargarLista()
+    }
+
     // Al abrir la app, con permiso ya concedido se usa la ubicación del teléfono; si nunca se
     // ha pedido (primera vez tras instalar), se muestra la ventana de permiso.
     LaunchedEffect(Unit) {
@@ -143,17 +223,27 @@ fun MainFlow(usuario: Usuario?, cerrandoSesion: Boolean, onLogout: () -> Unit) {
         destino = Destino.INICIO
     }
 
-    // Botón atrás de Android: Comparación -> Mayor ahorro -> Inicio. En el Inicio no se intercepta,
-    // así que el sistema cierra la app como de costumbre.
+    // "Buscar productos" desde una canasta: abre la búsqueda con todo el catálogo.
+    fun buscarProductos() {
+        searchVm.nuevaBusqueda("")
+        destino = Destino.MAYOR_AHORRO
+    }
+
+    // Botón atrás de Android: Comparación -> Mayor ahorro -> Inicio y Recomendación -> Canasta ->
+    // Mis canastas -> Inicio. En el Inicio no se intercepta: el sistema cierra la app.
     ManejarAtras(enabled = destino != Destino.INICIO) {
         when (destino) {
             Destino.COMPARACION -> { destino = Destino.MAYOR_AHORRO }
             Destino.MAYOR_AHORRO -> irAlInicio()
+            Destino.RECOMENDACION -> { destino = Destino.CANASTA }
+            Destino.CANASTA -> { destino = Destino.CANASTAS }
+            Destino.CANASTAS -> irAlInicio()
             Destino.INICIO -> Unit
         }
     }
 
-    // Muestra la pantalla que corresponda según [destino].
+    // Muestra la pantalla que corresponda según [destino], con el aviso breve y el diálogo encima.
+    Box(Modifier.fillMaxSize()) {
     when (destino) {
         Destino.INICIO -> HomeContent(
             usuario = usuario,
@@ -193,6 +283,9 @@ fun MainFlow(usuario: Usuario?, cerrandoSesion: Boolean, onLogout: () -> Unit) {
                 searchVm.nuevaBusqueda("")
                 destino = Destino.MAYOR_AHORRO
             },
+            onCanasta = { abrirCanastas() },
+            canastas = numeroCanastas,
+            pulsoCanasta = pulsoCanasta,
         )
 
         Destino.MAYOR_AHORRO -> {
@@ -217,6 +310,10 @@ fun MainFlow(usuario: Usuario?, cerrandoSesion: Boolean, onLogout: () -> Unit) {
                     if (lat != null && lng != null) comoLlegar(lat, lng)
                 },
                 onVerDetalle = { id -> abrirComparacion(id) },
+                onAgregarACanasta = { id -> agregarACanasta(id) },
+                onCanasta = { abrirCanastas() },
+                canastas = numeroCanastas,
+                pulsoCanasta = pulsoCanasta,
                 onCategoria = { nombre ->
                     searchVm.elegirCategoria(search.categorias.firstOrNull { it.nombre == nombre }?.id)
                 },
@@ -250,5 +347,93 @@ fun MainFlow(usuario: Usuario?, cerrandoSesion: Boolean, onLogout: () -> Unit) {
                 onReintentar = comparisonVm::actualizar,
             )
         }
+
+        Destino.CANASTAS -> CanastasContent(
+            sesionIniciada = sesionIniciada,
+            estado = canasta.lista.aUi(),
+            ocupado = canasta.ocupado,
+            onCrear = { nombre -> canastaVm.crear(nombre) },
+            onAbrir = { id -> abrirCanasta(id) },
+            onIniciarSesion = onLogout,
+            onReintentar = canastaVm::cargarLista,
+            onInicio = ::irAlInicio,
+            canastas = numeroCanastas,
+            pulsoCanasta = pulsoCanasta,
+        )
+
+        Destino.CANASTA -> {
+            val estadoCanasta: UiState<CanastaDetalleUi> = when (val d = canasta.detalle) {
+                is UiState.Success ->
+                    if (canasta.canastaId == canastaId) UiState.Success(d.data.aCanastaDetalleUi()) else UiState.Loading
+                is UiState.Error -> d
+                else -> UiState.Loading
+            }
+            val nombreEnLista = (canasta.lista as? UiState.Success)?.data?.firstOrNull { it.id == canastaId }?.nombre
+            CanastaDetalleContent(
+                estado = estadoCanasta,
+                titulo = nombreEnLista ?: "Canasta",
+                onVolver = { destino = Destino.CANASTAS },
+                onEliminar = {
+                    canastaVm.eliminar(canastaId)
+                    destino = Destino.CANASTAS
+                },
+                onCantidad = canastaVm::cambiarCantidad,
+                onQuitar = canastaVm::quitar,
+                onRecomendar = { destino = Destino.RECOMENDACION },
+                onBuscarProductos = ::buscarProductos,
+                onReintentar = canastaVm::recargarDetalle,
+            )
+        }
+
+        Destino.RECOMENDACION -> {
+            val detalle = (canasta.detalle as? UiState.Success)?.data?.takeIf { canasta.canastaId == canastaId }
+            val estadoRecomendacion: UiState<RecomendacionUi> = when (val r = canasta.recomendacion) {
+                is UiState.Success ->
+                    if (detalle != null) UiState.Success(armarRecomendacion(r.data, detalle)) else UiState.Loading
+                is UiState.Error -> r
+                UiState.Empty -> UiState.Empty
+                else -> UiState.Loading
+            }
+            RecomendacionContent(
+                estado = estadoRecomendacion,
+                titulo = detalle?.nombre ?: "",
+                onVolver = { destino = Destino.CANASTA },
+                onReintentar = canastaVm::reintentarRecomendacion,
+            )
+        }
+    }
+
+    AvisoTemporal(
+        mensaje = canasta.aviso,
+        onOcultar = canastaVm::avisoMostrado,
+        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 110.dp),
+    )
+
+    if (agregandoId >= 0) {
+        val encontrados = (search.resultados as? UiState.Success)?.data.orEmpty()
+        val producto = encontrados.firstOrNull { p -> p.presentaciones.any { it.id == agregandoId } }
+        val presentacion = producto?.presentaciones?.firstOrNull { it.id == agregandoId }
+        val id = agregandoId
+        AgregarACanastaDialog(
+            producto = if (producto != null && presentacion != null) "${producto.nombre} · ${presentacion.etiqueta}" else "Producto",
+            sesionIniciada = sesionIniciada,
+            canastas = canasta.lista.aUi(),
+            ocupado = canasta.ocupado,
+            onElegir = { c ->
+                canastaVm.agregar(c.id, c.nombre, id)
+                agregandoId = -1
+            },
+            onCrear = { nombre ->
+                canastaVm.crear(nombre, presentacionId = id)
+                agregandoId = -1
+            },
+            onIniciarSesion = {
+                agregandoId = -1
+                onLogout()
+            },
+            onReintentar = canastaVm::cargarLista,
+            onDismiss = { agregandoId = -1 },
+        )
+    }
     }
 }

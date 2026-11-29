@@ -66,6 +66,7 @@ data class SinComparacionUi(
 
 /** Una presentación que la búsqueda encontró pero que no tiene precios en la zona. */
 data class SinPreciosUi(
+    val presentacionId: Int,
     val producto: String,
     val icono: String,
     val presentacion: String,
