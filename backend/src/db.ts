@@ -1,7 +1,10 @@
 import { Pool, PoolClient, QueryResultRow } from 'pg';
 import { config } from './config';
 
-export const pool = new Pool({ connectionString: config.databaseUrl });
+// La zona horaria va en el arranque de cada conexion (parametro "options"), no en un SET posterior: un
+// pool.on('connect') no se puede esperar, y su query chocaba con la primera consulta de la ruta
+// (DeprecationWarning "client is already executing a query").
+export const pool = new Pool({ connectionString: config.databaseUrl, options: '-c TimeZone=UTC' });
 
 // pg devuelve DECIMAL como string; los precios y cantidades de la API son numeros.
 import { types } from 'pg';
@@ -34,7 +37,3 @@ export async function transaccion<T>(fn: (c: PoolClient) => Promise<T>): Promise
   }
 }
 
-// Fija la zona horaria de cada conexion a UTC para que los TIMESTAMP sin zona sean consistentes.
-pool.on('connect', (c) => {
-  c.query("SET TIME ZONE 'UTC'");
-});
