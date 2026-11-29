@@ -1,8 +1,22 @@
 package com.kesta.app.ui.components
 
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.keyframes
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.material3.Text
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -61,10 +75,20 @@ fun KestaBottomBar(
     onPerfil: () -> Unit,
     modifier: Modifier = Modifier,
     expandida: Boolean = true,
+    /** Cuántas canastas tiene el usuario: se muestra en el ícono del carrito (0 = sin indicador). */
+    canastas: Int = 0,
+    /**
+     * Contador que sube cada vez que se agrega un producto a una canasta. Cuando cambia, el carrito
+     * se anima para confirmar que el producto se agregó.
+     */
+    pulsoCanasta: Int = 0,
 ) {
+    val animacion = rememberAnimacionCanasta(pulsoCanasta)
+    // Mientras se anima, la barra se muestra completa aunque el usuario haya hecho scroll.
+    val completa = expandida || animacion.activa
 
     val progreso by animateFloatAsState(
-        targetValue = if (expandida) 1f else 0f,
+        targetValue = if (completa) 1f else 0f,
         animationSpec = tween(durationMillis = 800),
         label = "barraInferior",
     )
@@ -105,14 +129,20 @@ fun KestaBottomBar(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                BarTab(Icons.Filled.Home, "Inicio", selected == KestaTab.INICIO, expandida, onInicio,
+                BarTab(Icons.Filled.Home, "Inicio", selected == KestaTab.INICIO, completa, onInicio,
                     Modifier.juntarHaciaElCentro(progreso, distanciaExterna))
-                BarTab(Icons.Filled.Place, "Ubicación", selected == KestaTab.UBICACION, expandida, onUbicacion,
+                BarTab(Icons.Filled.Place, "Ubicación", selected == KestaTab.UBICACION, completa, onUbicacion,
                     Modifier.juntarHaciaElCentro(progreso, distanciaInterna))
                 ReportButton(onReportar)
-                BarTab(Icons.Filled.ShoppingCart, "Mi canasta", selected == KestaTab.CANASTA, expandida, onCanasta,
-                    Modifier.juntarHaciaElCentro(progreso, -distanciaInterna))
-                BarTab(Icons.Filled.Person, "Perfil", selected == KestaTab.PERFIL, expandida, onPerfil,
+                CanastaTab(
+                    selected = selected == KestaTab.CANASTA,
+                    habilitada = completa,
+                    canastas = canastas,
+                    animacion = animacion,
+                    onClick = onCanasta,
+                    modifier = Modifier.juntarHaciaElCentro(progreso, -distanciaInterna),
+                )
+                BarTab(Icons.Filled.Person, "Perfil", selected == KestaTab.PERFIL, completa, onPerfil,
                     Modifier.juntarHaciaElCentro(progreso, -distanciaExterna))
             }
         }
@@ -155,6 +185,140 @@ private fun BarTab(
             tint = if (selected) KestaGreen else KestaTextMuted,
             modifier = Modifier.size(24.dp),
         )
+    }
+}
+
+/** Estado de la animación del carrito: rebote, sacudida y un anillo que se expande. */
+private class AnimacionCanasta {
+    val rebote = Animatable(1f)
+    val giro = Animatable(0f)
+    /** 0 -> 1 mientras el anillo crece; en reposo vale 1 (invisible). */
+    val anillo = Animatable(1f)
+    var activa by mutableStateOf(false)
+}
+
+/**
+ * Anima el carrito cada vez que [pulso] cambia. No se anima al aparecer la barra (por ejemplo al
+ * cambiar de pantalla con un pulso que ya existía), solo cuando cambia mientras está visible.
+ */
+@Composable
+private fun rememberAnimacionCanasta(pulso: Int): AnimacionCanasta {
+    val animacion = remember { AnimacionCanasta() }
+    var ultimo by remember { mutableIntStateOf(pulso) }
+    LaunchedEffect(pulso) {
+        if (pulso == ultimo) return@LaunchedEffect
+        ultimo = pulso
+        animacion.activa = true
+        coroutineScope {
+            launch {
+                animacion.anillo.snapTo(0f)
+                animacion.anillo.animateTo(1f, tween(durationMillis = 700))
+            }
+            launch {
+                animacion.giro.snapTo(0f)
+                animacion.giro.animateTo(
+                    0f,
+                    keyframes {
+                        durationMillis = 500
+                        -14f at 100
+                        12f at 200
+                        -8f at 300
+                        4f at 400
+                    },
+                )
+            }
+            animacion.rebote.snapTo(1f)
+            animacion.rebote.animateTo(1.35f, tween(durationMillis = 150))
+            animacion.rebote.animateTo(1f, spring(dampingRatio = 0.35f, stiffness = Spring.StiffnessMedium))
+        }
+        // Deja ver la palomita del indicador un momento antes de volver al número de canastas.
+        delay(600)
+        animacion.activa = false
+    }
+    return animacion
+}
+
+/**
+ * Pestaña del carrito: igual que las demás, más el número de canastas del usuario y la animación de
+ * "producto agregado" (el carrito rebota y se sacude, un anillo verde se expande y el indicador
+ * muestra una palomita verde).
+ */
+@Composable
+private fun CanastaTab(
+    selected: Boolean,
+    habilitada: Boolean,
+    canastas: Int,
+    animacion: AnimacionCanasta,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val descripcion = when (canastas) {
+        0 -> "Mi canasta"
+        1 -> "Mi canasta, 1 canasta"
+        else -> "Mi canasta, $canastas canastas"
+    }
+    Box(modifier = modifier.size(TAB), contentAlignment = Alignment.Center) {
+        // Anillo que se expande y se desvanece al agregar un producto.
+        Box(
+            Modifier
+                .size(40.dp)
+                .graphicsLayer {
+                    val p = animacion.anillo.value
+                    scaleX = 1f + 0.6f * p
+                    scaleY = 1f + 0.6f * p
+                    alpha = 1f - p
+                }
+                .border(2.dp, KestaGreen, CircleShape),
+        )
+        Box(
+            modifier = Modifier
+                .size(TAB)
+                .clip(RoundedCornerShape(18.dp))
+                .background(if (selected) KestaGreen.copy(alpha = 0.12f) else Color.Transparent)
+                .clickable(enabled = !selected && habilitada, onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = Icons.Filled.ShoppingCart,
+                contentDescription = descripcion,
+                tint = if (selected || animacion.activa) KestaGreen else KestaTextMuted,
+                modifier = Modifier
+                    .size(24.dp)
+                    .graphicsLayer {
+                        scaleX = animacion.rebote.value
+                        scaleY = animacion.rebote.value
+                        rotationZ = animacion.giro.value
+                    },
+            )
+        }
+        if (canastas > 0 || animacion.activa) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .offset(x = 2.dp, y = 4.dp)
+                    .graphicsLayer {
+                        scaleX = animacion.rebote.value
+                        scaleY = animacion.rebote.value
+                    }
+                    .defaultMinSize(minWidth = 18.dp, minHeight = 18.dp)
+                    .clip(CircleShape)
+                    .background(if (animacion.activa) KestaGreen else KestaGold)
+                    .border(1.5.dp, Color.White, CircleShape)
+                    .padding(horizontal = 4.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = when {
+                        animacion.activa -> "✓"
+                        canastas > 9 -> "9+"
+                        else -> canastas.toString()
+                    },
+                    color = Color.White,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        }
     }
 }
 

@@ -141,6 +141,10 @@ fun HomeContent(
     onMapa: () -> Unit = {},
     onReportar: () -> Unit = {},
     onCanasta: () -> Unit = {},
+    /** Número de canastas para el indicador del carrito. */
+    canastas: Int = 0,
+    /** Sube al agregar un producto a una canasta: anima el carrito. */
+    pulsoCanasta: Int = 0,
     onPerfil: () -> Unit = {},
 ) {
     SystemBarsIcons(lightIcons = true)
@@ -237,6 +241,8 @@ fun HomeContent(
                     onReportar = onReportar,
                     onCanasta = onCanasta,
                     onPerfil = onPerfil,
+                    canastas = canastas,
+                    pulsoCanasta = pulsoCanasta,
                 )
             }
         }

@@ -133,23 +133,95 @@ fun filtrarOfertas(
 // De los datos a lo que dibujan las pantallas (textos ya con formato)
 // ---------------------------------------------------------------------------
 
+/**
+ * Emoji de cada producto, por palabra clave. Cubre los productos de la canasta de Profeco
+ * (backend/src/etl/mapeo-canasta.json) y algunos comunes más; el aceite usa el ícono por defecto.
+ *
+ * Cada clave debe aparecer al inicio de una palabra del nombre ("atun" coincide con "Atún enlatado").
+ * Las claves que terminan en espacio exigen la palabra completa: "sal " coincide con "Sal molida"
+ * pero no con "Jitomate saladette", y "res " no coincide con "Resistol".
+ *
+ * El ORDEN importa: gana la primera clave que coincide. Por eso las más específicas van antes que
+ * las generales ("leche evaporada" antes que "leche", "puré" antes que "tomate", "galletas saladas"
+ * antes que "sal ").
+ */
+private val ICONOS: List<Pair<String, String>> = listOf(
+    // Lácteos
+    "leche evaporada" to "🥫",
+    "leche condensada" to "🥫",
+    "leche" to "🥛",
+    "yogur" to "🥛",
+    "queso" to "🧀",
+    "mantequilla" to "🧈",
+    "huevo" to "🥚",
+    // Carnes y pescados
+    "pollo" to "🍗",
+    "res " to "🥩",
+    "cerdo" to "🥓",
+    "atun" to "🐟",
+    "sardina" to "🥫",
+    // Granos y harinas
+    "arroz" to "🍚",
+    "avena" to "🥣",
+    "frijol" to "🫘",
+    "lenteja" to "🫘",
+    "garbanzo" to "🫘",
+    "harina de maiz" to "🌽",
+    "harina" to "🌾",
+    "pasta" to "🍝",
+    "sopa" to "🍝",
+    "espagueti" to "🍝",
+    "fideo" to "🍝",
+    // Tortillas, pan y galletas
+    "tostada" to "🌮",
+    "tortilla" to "🫓",
+    "pan de caja" to "🍞",
+    "pan de molde" to "🍞",
+    "bolillo" to "🥖",
+    "pan " to "🍞",
+    "galletas saladas" to "🍘",
+    "galleta" to "🍪",
+    // Abarrotes. El aceite no tiene clave a propósito: Unicode no tiene un emoji de aceite de cocina
+    // (🫒 es aceituna, 🛢️ barril de petróleo, 🧴 crema), así que usa el ícono por defecto.
+    "cafe" to "☕",
+    "azucar" to "🍬",
+    "mayonesa" to "🫙",
+    "salsa" to "🫙",
+    "pure" to "🥫",
+    "chile" to "🌶️",
+    "sal " to "🧂",
+    // Frutas y verduras
+    "jitomate" to "🍅",
+    "tomate" to "🍅",
+    "papaya" to "🥭",
+    "papa " to "🥔",
+    "zanahoria" to "🥕",
+    "cebolla" to "🧅",
+    "aguacate" to "🥑",
+    "limon" to "🍋",
+    "naranja" to "🍊",
+    "manzana" to "🍎",
+    "platano" to "🍌",
+    "banano" to "🍌",
+    // Higiene y limpieza
+    "jabon" to "🧼",
+    "papel" to "🧻",
+    "detergente" to "🧺",
+    // Bebidas
+    "refresco" to "🥤",
+    "agua" to "💧",
+)
+
+/** Minúsculas y sin acentos, para que "Atún" y "atun" sean lo mismo. */
+private fun normalizar(texto: String): String = texto.lowercase()
+    .replace('á', 'a').replace('é', 'e').replace('í', 'i').replace('ó', 'o').replace('ú', 'u')
+    .replace('ü', 'u')
+
 /** Emoji del producto según su nombre; 🛒 si no se reconoce. */
 fun iconoDe(nombre: String): String {
-    val n = nombre.lowercase()
-    return when {
-        "aceite" in n -> "🫒"
-        "jitomate" in n || "tomate" in n -> "🍅"
-        "leche" in n -> "🥛"
-        "huevo" in n -> "🥚"
-        "frijol" in n -> "🫘"
-        "aguacate" in n -> "🥑"
-        "tortilla" in n -> "🫓"
-        "arroz" in n -> "🍚"
-        "azucar" in n || "azúcar" in n -> "🍬"
-        "cebolla" in n -> "🧅"
-        "limon" in n || "limón" in n -> "🍋"
-        else -> "🛒"
-    }
+    // Espacios al inicio y al final para que " clave" marque inicio de palabra y "clave " su final.
+    val texto = " " + normalizar(nombre).replace(Regex("[^a-z0-9ñ]+"), " ") + " "
+    return ICONOS.firstOrNull { (clave, _) -> " $clave" in texto }?.second ?: "🛒"
 }
 
 private fun Presentacion.etiqueta(): String = etiquetaPresentacion(marca, cantidad, unidad)
@@ -249,6 +321,7 @@ fun SinComparacion.aSinComparacionUi() = SinComparacionUi(
 )
 
 fun DatosPrecio.aSinPreciosUi() = SinPreciosUi(
+    presentacionId = presentacion.id,
     producto = producto.nombre,
     icono = iconoDe(producto.nombre),
     presentacion = presentacion.etiqueta(),

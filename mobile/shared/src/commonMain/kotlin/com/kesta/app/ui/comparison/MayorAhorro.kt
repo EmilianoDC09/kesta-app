@@ -106,12 +106,17 @@ fun MayorAhorroContent(
     onReintentar: () -> Unit = {},
     /** Abre la pantalla de comparación de la presentación indicada (por id). */
     onVerDetalle: (Int) -> Unit = {},
-    onAgregarACanasta: (OfertaAhorroUi) -> Unit = {},
+    /** Abre "Agregar a canasta" para la presentación indicada (por id). */
+    onAgregarACanasta: (Int) -> Unit = {},
     onUbicacion: (PrecioOfertaUi) -> Unit = {},
     onInicio: () -> Unit = {},
     onMapa: () -> Unit = {},
     onReportar: () -> Unit = {},
     onCanasta: () -> Unit = {},
+    /** Número de canastas para el indicador del carrito. */
+    canastas: Int = 0,
+    /** Sube al agregar un producto a una canasta: anima el carrito. */
+    pulsoCanasta: Int = 0,
     onPerfil: () -> Unit = {},
 ) {
 
@@ -187,14 +192,21 @@ fun MayorAhorroContent(
                             OfertaAhorroCard(
                                 oferta = oferta,
                                 onVerDetalle = { onVerDetalle(oferta.presentacionId) },
-                                onAgregarACanasta = { onAgregarACanasta(oferta) },
+                                onAgregarACanasta = { onAgregarACanasta(oferta.presentacionId) },
                                 onUbicacion = onUbicacion,
                             )
                         }
                         items(sinComparacion) { item ->
-                            SinComparacionCard(item, onUbicacion, onVerDetalle = { onVerDetalle(item.presentacionId) })
+                            SinComparacionCard(
+                                item,
+                                onUbicacion,
+                                onVerDetalle = { onVerDetalle(item.presentacionId) },
+                                onAgregarACanasta = { onAgregarACanasta(item.presentacionId) },
+                            )
                         }
-                        items(sinPrecios) { SinPreciosCard(it) }
+                        items(sinPrecios) { item ->
+                            SinPreciosCard(item, onAgregarACanasta = { onAgregarACanasta(item.presentacionId) })
+                        }
                     }
                 }
 
@@ -208,6 +220,8 @@ fun MayorAhorroContent(
                     onReportar = onReportar,
                     onCanasta = onCanasta,
                     onPerfil = onPerfil,
+                    canastas = canastas,
+                    pulsoCanasta = pulsoCanasta,
                 )
             }
         }
@@ -378,6 +392,7 @@ private fun SinComparacionCard(
     item: SinComparacionUi,
     onUbicacion: (PrecioOfertaUi) -> Unit,
     onVerDetalle: () -> Unit,
+    onAgregarACanasta: () -> Unit,
 ) {
     val forma = RoundedCornerShape(14.dp)
     Column(
@@ -408,18 +423,32 @@ private fun SinComparacionCard(
                 .padding(10.dp),
         )
         PrecioFila(item.precio, destacado = true, onUbicacion = onUbicacion, mostrarMejorPrecio = false)
-        OutlinedButton(
-            onClick = onVerDetalle,
-            shape = KestaControlShape,
-            border = BorderStroke(1.dp, KestaGreen),
-            modifier = Modifier.fillMaxWidth().height(44.dp),
-        ) { Text("Ver detalle", color = KestaGreen, fontWeight = FontWeight.Bold, fontSize = 13.sp) }
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            OutlinedButton(
+                onClick = onVerDetalle,
+                shape = KestaControlShape,
+                border = BorderStroke(1.dp, KestaGreen),
+                modifier = Modifier.weight(1f).height(44.dp),
+            ) { Text("Ver detalle", color = KestaGreen, fontWeight = FontWeight.Bold, fontSize = 13.sp) }
+            BotonAgregarACanasta(onAgregarACanasta, Modifier.weight(1f))
+        }
     }
+}
+
+@Composable
+private fun BotonAgregarACanasta(onClick: () -> Unit, modifier: Modifier = Modifier) {
+    Button(
+        onClick = onClick,
+        shape = KestaControlShape,
+        colors = ButtonDefaults.buttonColors(containerColor = KestaGreen, contentColor = Color.White),
+        contentPadding = PaddingValues(horizontal = 8.dp),
+        modifier = modifier.height(44.dp),
+    ) { Text("+ Agregar a canasta", fontWeight = FontWeight.Bold, fontSize = 13.sp) }
 }
 
 /** Producto que la búsqueda encontró pero sin precios en la zona: se lista para que no "desaparezca". */
 @Composable
-private fun SinPreciosCard(item: SinPreciosUi) {
+private fun SinPreciosCard(item: SinPreciosUi, onAgregarACanasta: () -> Unit) {
     val forma = RoundedCornerShape(14.dp)
     Column(
         modifier = Modifier
@@ -439,6 +468,8 @@ private fun SinPreciosCard(item: SinPreciosUi) {
             }
         }
         Text(item.aviso, fontSize = 12.sp, color = KestaTextMuted)
+        // Se puede agregar igual: la recomendación de la canasta lo marcará como producto sin precio.
+        BotonAgregarACanasta(onAgregarACanasta, Modifier.fillMaxWidth())
     }
 }
 
