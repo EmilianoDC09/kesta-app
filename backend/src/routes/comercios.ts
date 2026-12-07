@@ -19,9 +19,11 @@ const cercanosSchema = paginacionSchema.extend({
   lng: z.coerce.number().min(-180).max(180),
   radioKm: z.coerce.number().positive().max(50).default(3),
   tipo: z.enum(['formal', 'informal']).optional(),
+  // Texto libre: filtra por nombre del comercio, direccion o mercado (sin distinguir acentos ni mayusculas).
+  q: z.string().trim().min(2).max(100).optional(),
 });
 
-// CAT-05
+// CAT-05. Con q sirve de buscador para elegir comercio al reportar un precio cuando no aparece entre los cercanos.
 comercios.get('/cercanos', async (req, res) => {
   const f = parse(cercanosSchema, req.query);
   const { limit, offset } = paginar(f);
@@ -31,6 +33,12 @@ comercios.get('/cercanos', async (req, res) => {
     params.push(f.tipo === 'formal' ? 'Formal' : 'Informal');
     filtroTipo = `AND c.tipo = $${params.length}`;
   }
+  let filtroTexto = '';
+  if (f.q) {
+    params.push(`%${f.q.replace(/[%_\\]/g, '\\$&')}%`);
+    const n = `unaccent($${params.length})`;
+    filtroTexto = `AND (unaccent(c.nombre) ILIKE ${n} OR unaccent(coalesce(u.direccion, '')) ILIKE ${n} OR unaccent(coalesce(u.mercado, '')) ILIKE ${n})`;
+  }
   params.push(limit, offset);
   const rows = await query(
     `WITH q AS (SELECT ST_SetSRID(ST_MakePoint($2::float8, $1::float8), 4326)::geography AS pt)
@@ -38,7 +46,7 @@ comercios.get('/cercanos', async (req, res) => {
             ST_Y(u.ubicacion::geometry) AS lat, ST_X(u.ubicacion::geometry) AS lng,
             round((ST_Distance(u.ubicacion, q.pt) / 1000.0)::numeric, 2) AS "distanciaKm", count(*) OVER() AS total
      FROM ubicaciones_comercio u JOIN comercios c ON c.id = u.comercio_id CROSS JOIN q
-     WHERE ST_DWithin(u.ubicacion, q.pt, $3::float8) AND ${SOLO_VERIFICADAS} ${filtroTipo}
+     WHERE ST_DWithin(u.ubicacion, q.pt, $3::float8) AND ${SOLO_VERIFICADAS} ${filtroTipo} ${filtroTexto}
      ORDER BY ST_Distance(u.ubicacion, q.pt), u.id LIMIT $${params.length - 1} OFFSET $${params.length}`,
     params,
   );

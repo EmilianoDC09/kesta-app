@@ -26,3 +26,7 @@ npm-debug.log*
 .vscode/*
 !.vscode/extensions.json
 datos/
+
+# --- Cuenta de servicio de Firebase (FCM). Es una llave privada: nunca se sube ---
+secretos/
+*firebase-adminsdk*.json

@@ -48,6 +48,9 @@ kotlin {
             implementation(libs.androidx.core.ktx)
             implementation(libs.androidx.activity.compose)
             implementation(libs.maps.compose)
+            // Token de FCM para registrar el telefono (data/push). El servicio que recibe los avisos vive en androidApp.
+            implementation(project.dependencies.platform(libs.firebase.bom))
+            implementation(libs.firebase.messaging)
         }
         iosMain.dependencies{
             implementation(libs.ktor.client.darwin)

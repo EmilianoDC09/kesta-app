@@ -3,6 +3,8 @@ package com.kesta.app.di
 import com.kesta.app.core.config.ApiConfig
 import com.kesta.app.core.network.createHttpClient
 import com.kesta.app.core.storage.createSecureStore
+import com.kesta.app.data.alertas.AlertasRepository
+import com.kesta.app.data.alertas.KtorAlertasRepository
 import com.kesta.app.data.auth.KtorSessionRepository
 import com.kesta.app.data.auth.SessionRepository
 import com.kesta.app.data.auth.TokenStore
@@ -19,6 +21,8 @@ import com.kesta.app.data.comparison.KtorPriceRepository
 import com.kesta.app.data.comparison.PriceRepository
 import com.kesta.app.data.location.LocationProvider
 import com.kesta.app.data.location.MoreliaLocation
+import com.kesta.app.data.push.DispositivoRepository
+import com.kesta.app.data.push.createPushTokenSource
 import com.kesta.app.data.status.ApiStatusRepository
 import com.kesta.app.data.status.KtorApiStatusRepository
 
@@ -35,8 +39,13 @@ object AppContainer {
     private val authClient by lazy { createHttpClient(baseUrl) }
     private val apiClient by lazy { createApiClient(baseUrl, authClient, tokenStore) }
 
+    /** Tarea 5: registro del telefono para avisos push. Lo usa tambien KestaMessagingService (Android). */
+    val dispositivoRepository: DispositivoRepository by lazy {
+        DispositivoRepository(apiClient, tokenStore, createPushTokenSource())
+    }
+
     val sessionRepository: SessionRepository by lazy {
-        KtorSessionRepository(authClient, apiClient, tokenStore)
+        KtorSessionRepository(authClient, apiClient, tokenStore, dispositivoRepository)
     }
 
     val apiStatusRepository: ApiStatusRepository by lazy {
@@ -57,5 +66,9 @@ object AppContainer {
     }
     val cuentaRepository: CuentaRepository by lazy {
         KtorCuentaRepository(apiClient, tokenStore)
+    }
+    /** Tarea 5: alertas de precio y avisos (la campana del Inicio). */
+    val alertasRepository: AlertasRepository by lazy {
+        KtorAlertasRepository(apiClient)
     }
 }

@@ -27,8 +27,12 @@ data class ComunidadUiState(
     val productos: UiState<List<Producto>> = UiState.Idle,
     val producto: Producto? = null,
     val presentacion: Presentacion? = null,
+    /** Comercios a menos de [RADIO_REPORTE_KM] km, los primeros que se ofrecen. */
     val comercios: UiState<List<ComercioCercano>> = UiState.Idle,
-    val ubicacionId: Int? = null,
+    /** Texto del buscador de comercios, para cuando el comercio no está entre los cercanos. */
+    val busquedaComercio: String = "",
+    val comerciosEncontrados: UiState<List<ComercioCercano>> = UiState.Idle,
+    val comercioElegido: ComercioCercano? = null,
     val precioTexto: String = "",
     val errorPrecio: String? = null,
     val enviando: Boolean = false,
@@ -41,7 +45,7 @@ data class ComunidadUiState(
 ) {
     /** Lo que falta para poder enviar; null si el formulario está completo. */
     val faltante: String?
-        get() = faltaParaReportar(presentacion != null, ubicacionId != null, precioTexto)
+        get() = faltaParaReportar(presentacion != null, comercioElegido != null, precioTexto)
 
     val puedeEnviar: Boolean
         get() = faltante == null && !enviando
@@ -57,22 +61,28 @@ class ComunidadViewModel(
     val state: StateFlow<ComunidadUiState> = _state.asStateFlow()
 
     private var busquedaJob: Job? = null
+    private var busquedaComercioJob: Job? = null
+    /** Desde dónde se miden las distancias de los comercios del reporte. */
+    private var origenReporte: Location? = null
 
     /** Empieza un reporte nuevo; [producto] y [presentacion] vienen elegidos si se abrió desde una comparación. */
-    fun iniciarReporte(producto: Producto?, presentacion: Presentacion?, origen: Location, radioKm: Int) {
+    fun iniciarReporte(producto: Producto?, presentacion: Presentacion?, origen: Location) {
+        busquedaComercioJob?.cancel()
         _state.update {
             it.copy(
                 busqueda = "",
                 productos = UiState.Idle,
                 producto = producto,
                 presentacion = presentacion,
-                ubicacionId = null,
+                busquedaComercio = "",
+                comerciosEncontrados = UiState.Idle,
+                comercioElegido = null,
                 precioTexto = "",
                 errorPrecio = null,
                 enviando = false,
             )
         }
-        cargarComercios(origen, radioKm)
+        cargarComercios(origen)
     }
 
     /**
@@ -116,26 +126,68 @@ class ComunidadViewModel(
 
     fun cambiarProducto() = _state.update { it.copy(producto = null, presentacion = null) }
 
-    fun cargarComercios(origen: Location, radioKm: Int) {
+    /**
+     * Carga los comercios a menos de [RADIO_REPORTE_KM] km de [origen]. El comercio ya elegido se
+     * conserva aunque quede fuera: pudo venir del buscador, que llega más lejos.
+     */
+    fun cargarComercios(origen: Location) {
+        origenReporte = origen
         if (_state.value.comercios !is UiState.Success) _state.update { it.copy(comercios = UiState.Loading) }
         viewModelScope.launch {
-            repository.comerciosCercanos(origen, radioKm).fold(
-                onSuccess = { l ->
-                    _state.update { s ->
-                        // Si el comercio elegido ya no está cerca (cambió la ubicación), se desmarca.
-                        val sigue = s.ubicacionId != null && l.any { it.ubicacionId == s.ubicacionId }
-                        s.copy(
-                            comercios = if (l.isEmpty()) UiState.Empty else UiState.Success(l),
-                            ubicacionId = if (sigue) s.ubicacionId else null,
-                        )
-                    }
-                },
+            repository.comerciosCercanos(origen, RADIO_REPORTE_KM).fold(
+                onSuccess = { l -> _state.update { it.copy(comercios = if (l.isEmpty()) UiState.Empty else UiState.Success(l)) } },
                 onFailure = { e -> _state.update { it.copy(comercios = UiState.Error(e.asAppError().mensajeComunidad())) } },
             )
         }
+        // Si había una búsqueda escrita, se repite para que las distancias correspondan a la nueva ubicación.
+        val texto = _state.value.busquedaComercio.trim()
+        if (texto.length >= 2) {
+            busquedaComercioJob?.cancel()
+            busquedaComercioJob = viewModelScope.launch { buscarComercio(texto) }
+        }
     }
 
-    fun elegirComercio(ubicacionId: Int) = _state.update { it.copy(ubicacionId = ubicacionId) }
+    /** Busca comercios por nombre, calle o mercado mientras se escribe (mismo retraso que el de productos). */
+    fun onBusquedaComercioChange(texto: String) {
+        _state.update { it.copy(busquedaComercio = texto) }
+        busquedaComercioJob?.cancel()
+        if (texto.trim().length < 2) {
+            _state.update { it.copy(comerciosEncontrados = UiState.Idle) }
+            return
+        }
+        busquedaComercioJob = viewModelScope.launch {
+            delay(350)
+            buscarComercio(texto.trim())
+        }
+    }
+
+    /** Busca ya (tecla "buscar" del teclado). */
+    fun buscarComercios() {
+        val texto = _state.value.busquedaComercio.trim()
+        if (texto.length < 2) return
+        busquedaComercioJob?.cancel()
+        busquedaComercioJob = viewModelScope.launch { buscarComercio(texto) }
+    }
+
+    private suspend fun buscarComercio(texto: String) {
+        val origen = origenReporte ?: return
+        _state.update { it.copy(comerciosEncontrados = UiState.Loading) }
+        repository.buscarComercios(origen, texto, RADIO_BUSQUEDA_COMERCIO_KM).fold(
+            onSuccess = { l -> _state.update { it.copy(comerciosEncontrados = if (l.isEmpty()) UiState.Empty else UiState.Success(l)) } },
+            onFailure = { e -> _state.update { it.copy(comerciosEncontrados = UiState.Error(e.asAppError().mensajeComunidad())) } },
+        )
+    }
+
+    /** Elige un comercio de los cercanos o de los encontrados con el buscador. */
+    fun elegirComercio(ubicacionId: Int) {
+        val s = _state.value
+        val comercio = (s.comercios as? UiState.Success)?.data?.firstOrNull { it.ubicacionId == ubicacionId }
+            ?: (s.comerciosEncontrados as? UiState.Success)?.data?.firstOrNull { it.ubicacionId == ubicacionId }
+            ?: return
+        _state.update { it.copy(comercioElegido = comercio) }
+    }
+
+    fun cambiarComercio() = _state.update { it.copy(comercioElegido = null) }
 
     fun onPrecioChange(texto: String) = _state.update { it.copy(precioTexto = texto.take(12), errorPrecio = null) }
 
@@ -143,7 +195,7 @@ class ComunidadViewModel(
     fun enviar(onEnviado: () -> Unit) {
         val s = _state.value
         val presentacion = s.presentacion ?: return
-        val ubicacion = s.ubicacionId ?: return
+        val ubicacion = s.comercioElegido?.ubicacionId ?: return
         val precio = leerPrecio(s.precioTexto).getOrElse { e ->
             _state.update { it.copy(errorPrecio = e.message) }
             return

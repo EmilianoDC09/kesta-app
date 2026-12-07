@@ -42,10 +42,16 @@ data class RegistroRequest(
 @Serializable
 data class RefreshRequest(val refreshToken: String)
 
+/** Cuerpo de POST /auth/logout. Con dispositivoId el servidor deja de enviar avisos a este telefono. */
+@Serializable
+data class LogoutRequest(val refreshToken: String, val dispositivoId: Int? = null)
+
 /** Lo que se guarda en el telefono para mantener la sesion. */
 @Serializable
 data class StoredSession(
     val accessToken: String,
     val refreshToken: String,
     val usuario: Usuario,
+    /** Id que asigno el backend a este telefono para las notificaciones push (null si no se registro). */
+    val dispositivoId: Int? = null,
 )

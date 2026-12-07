@@ -115,8 +115,11 @@ class CanastaViewModel(
     fun agregar(canastaId: Int, nombreCanasta: String, presentacionId: Int) {
         if (_state.value.ocupado) return
         _state.update { it.copy(ocupado = true) }
+        // La canasta va a cambiar: la recomendación guardada ya no le corresponde.
+        invalidarRecomendacion(canastaId)
         viewModelScope.launch {
-            val resultado = repository.agregar(canastaId, presentacionId, 1.0)
+            // Pasa por el Mutex para que una recomendación pedida mientras tanto espere al producto nuevo.
+            val resultado = escrituras.withLock { repository.agregar(canastaId, presentacionId, 1.0) }
             val aviso = resultado.fold(
                 onSuccess = { "Agregado a «$nombreCanasta»" },
                 onFailure = { e -> e.asAppError().mensajeCanasta() },
@@ -232,9 +235,17 @@ class CanastaViewModel(
     /** Aplica [cambio] a la canasta cargada. Invalida la recomendación, que ya no corresponde. */
     private fun modificarDetalle(cambio: (CanastaDetalle) -> CanastaDetalle): Boolean {
         val d = (_state.value.detalle as? UiState.Success)?.data ?: return false
-        _state.update { it.copy(detalle = UiState.Success(cambio(d)), recomendacion = UiState.Idle) }
-        ultimaRecomendacion = null
+        _state.update { it.copy(detalle = UiState.Success(cambio(d))) }
+        invalidarRecomendacion(_state.value.canastaId)
         return true
+    }
+
+    /** Descarta la recomendación de la canasta abierta si es [canastaId], para que se vuelva a pedir. */
+    private fun invalidarRecomendacion(canastaId: Int?) {
+        if (canastaId == null || _state.value.canastaId != canastaId) return
+        cargaRecomendacion?.cancel()
+        ultimaRecomendacion = null
+        _state.update { it.copy(recomendacion = UiState.Idle) }
     }
 
     private fun escribir(operacion: suspend () -> Result<Unit>) {

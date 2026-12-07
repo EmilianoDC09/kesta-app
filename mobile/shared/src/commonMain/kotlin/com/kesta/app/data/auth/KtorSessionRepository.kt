@@ -4,6 +4,7 @@ import com.kesta.app.core.error.AppError
 import com.kesta.app.core.error.AppException
 import com.kesta.app.core.network.bodyOrNull
 import com.kesta.app.core.network.safeRequest
+import com.kesta.app.data.push.DispositivoRepository
 import io.ktor.client.HttpClient
 import io.ktor.client.call.body
 import io.ktor.client.plugins.auth.authProvider
@@ -24,11 +25,15 @@ import kotlin.coroutines.cancellation.CancellationException
 /**
  * AUT-01 registro, AUT-02 login, AUT-03 renovar (en el cliente), AUT-04 logout,
  * AUT-05 perfil (para validar la sesion al abrir la app).
+ *
+ * Tarea 5: con sesion iniciada el telefono se registra para avisos push ([dispositivos]);
+ * al cerrar sesion se da de baja en el servidor y se invalida su token FCM.
  */
 class KtorSessionRepository(
     private val authClient: HttpClient,
     private val apiClient: HttpClient,
     private val tokenStore: TokenStore,
+    private val dispositivos: DispositivoRepository? = null,
 ) : SessionRepository {
 
     private val _session = MutableStateFlow<SessionState>(SessionState.Verificando)
@@ -44,7 +49,7 @@ class KtorSessionRepository(
             _session.value = SessionState.NoAutenticado
             return
         }
-        _session.value = try {
+        val estado = try {
             // Si el accessToken vencio (15 min), el cliente renueva solo antes de responder.
             val response = apiClient.get("usuarios/perfil")
             val current = tokenStore.get()
@@ -59,6 +64,9 @@ class KtorSessionRepository(
             // Sin red o servidor caido: NO se cierra la sesion; se usa el usuario guardado.
             SessionState.Autenticado(stored.usuario)
         }
+        _session.value = estado
+        // En cada apertura: el token FCM pudo cambiar o el servidor pudo perder el registro.
+        if (estado is SessionState.Autenticado) dispositivos?.registrarEnSegundoPlano()
     }
 
     override suspend fun login(correo: String, contrasena: String): Result<Usuario> {
@@ -98,6 +106,8 @@ class KtorSessionRepository(
             } catch (e: Exception) {
                 // Sin red: la sesion se cierra localmente de todos modos.
             }
+            // Aunque el servidor no haya respondido, el token FCM de este telefono deja de servir.
+            dispositivos?.alCerrarSesion()
         }
         tokenStore.clear()
         apiClient.authProvider<BearerAuthProvider>()?.clearToken()
@@ -110,18 +120,19 @@ class KtorSessionRepository(
      * Si el accessToken ya vencio, se renueva una vez y se reintenta.
      */
     private suspend fun revocarEnServidor(stored: StoredSession) {
-        val first = postLogout(stored.accessToken, stored.refreshToken)
+        val first = postLogout(stored.accessToken, stored.refreshToken, stored.dispositivoId)
         if (first.status != HttpStatusCode.Unauthorized) return
         val renewed = authClient.post("auth/renovar") { setBody(RefreshRequest(stored.refreshToken)) }
         if (!renewed.status.isSuccess()) return
         val tokens = renewed.body<TokensResponse>()
-        postLogout(tokens.accessToken, tokens.refreshToken)
+        postLogout(tokens.accessToken, tokens.refreshToken, stored.dispositivoId)
     }
 
-    private suspend fun postLogout(accessToken: String, refreshToken: String): HttpResponse =
+    /** Con dispositivoId el servidor borra el registro de este telefono y deja de mandarle avisos. */
+    private suspend fun postLogout(accessToken: String, refreshToken: String, dispositivoId: Int?): HttpResponse =
         authClient.post("auth/logout") {
             bearerAuth(accessToken)
-            setBody(RefreshRequest(refreshToken))
+            setBody(LogoutRequest(refreshToken, dispositivoId))
         }
 
     private suspend fun iniciarSesionLocal(auth: AuthResponse): Result<Usuario> {
@@ -135,6 +146,7 @@ class KtorSessionRepository(
         // Descarta tokens de una cuenta anterior que Ktor tenga en memoria.
         apiClient.authProvider<BearerAuthProvider>()?.clearToken()
         _session.value = SessionState.Autenticado(auth.usuario)
+        dispositivos?.registrarEnSegundoPlano()
         return Result.success(auth.usuario)
     }
 

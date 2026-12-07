@@ -34,6 +34,14 @@ class TokenStore(private val secureStore: SecureStore) {
         }
     }
 
+    /** Guarda el id del telefono registrado para push; se ignora si la sesion ya se cerro. */
+    suspend fun updateDispositivo(dispositivoId: Int) {
+        mutex.withLock {
+            val current = loadLocked() ?: return@withLock
+            if (current.dispositivoId != dispositivoId) persistLocked(current.copy(dispositivoId = dispositivoId))
+        }
+    }
+
     suspend fun clear() {
         mutex.withLock {
             withContext(Dispatchers.Default) { secureStore.clear() }

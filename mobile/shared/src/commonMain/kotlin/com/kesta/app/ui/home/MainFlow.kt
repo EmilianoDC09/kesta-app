@@ -20,9 +20,15 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.kesta.app.core.ui.UiState
+import com.kesta.app.data.alertas.EventosAvisos
+import com.kesta.app.ui.alertas.AlertasViewModel
+import com.kesta.app.ui.alertas.AvisosContent
+import com.kesta.app.ui.alertas.CrearAlertaDialog
+import com.kesta.app.ui.alertas.PestanaAvisos
 import com.kesta.app.data.location.Location
 import com.kesta.app.data.location.rememberLocationProvider
 import com.kesta.app.data.location.rememberPermisoUbicacion
+import com.kesta.app.data.push.rememberPermisoNotificaciones
 import com.kesta.app.data.auth.Usuario
 import com.kesta.app.data.canasta.CanastaResumen
 import com.kesta.app.data.catalog.Presentacion
@@ -74,7 +80,7 @@ import com.kesta.app.ui.search.SearchViewModel
 
 /** Las pantallas entre las que se puede navegar. */
 private enum class Destino {
-    INICIO, MAYOR_AHORRO, COMPARACION, CANASTAS, CANASTA, RECOMENDACION, REPORTAR, COMUNIDAD, VERIFICAR, MAPA, CUENTA,
+    INICIO, MAYOR_AHORRO, COMPARACION, CANASTAS, CANASTA, RECOMENDACION, REPORTAR, COMUNIDAD, VERIFICAR, MAPA, CUENTA, AVISOS,
 }
 
 /** Aplica [f] a cada elemento de una lista en cualquier estado (carga, vacío, error se conservan). */
@@ -126,6 +132,13 @@ fun MainFlow(usuario: Usuario?, cerrandoSesion: Boolean, onLogout: () -> Unit) {
     var pestanaComunidad by rememberSaveable { mutableStateOf(PestanaComunidad.POR_VERIFICAR.name) }
     var reporteId by rememberSaveable { mutableIntStateOf(-1) }
     var comercioNombre by rememberSaveable { mutableStateOf(FiltroComercio.TODOS.name) }
+    // Avisos (campana): pantalla a la que vuelve y pestaña elegida. La comparación también recuerda de
+    // dónde se abrió, porque ahora se llega desde "Mayor ahorro" o desde un aviso.
+    var regresoAvisos by rememberSaveable { mutableStateOf(Destino.INICIO.name) }
+    var pestanaAvisos by rememberSaveable { mutableStateOf(PestanaAvisos.AVISOS.name) }
+    var regresoComparacion by rememberSaveable { mutableStateOf(Destino.MAYOR_AHORRO.name) }
+    // Diálogo "Avisarme si baja" abierto en la comparación.
+    var creandoAlerta by rememberSaveable { mutableStateOf(false) }
     var ordenNombre by rememberSaveable { mutableStateOf(OrdenOfertas.MAYOR_AHORRO.name) }
     val comercio = FiltroComercio.valueOf(comercioNombre)
     val orden = OrdenOfertas.valueOf(ordenNombre)
@@ -141,10 +154,19 @@ fun MainFlow(usuario: Usuario?, cerrandoSesion: Boolean, onLogout: () -> Unit) {
         factory = viewModelFactory { initializer { LocationViewModel(locationProvider) } },
     )
 
+    // Permiso de notificaciones (Android 13+), para los avisos de bajada de precio. Solo con cuenta:
+    // un invitado no tiene alertas. Se pide DESPUÉS del de ubicación: dos ventanas de permiso a la vez
+    // hacen que Android descarte la segunda.
+    val permisoAvisos = rememberPermisoNotificaciones()
+    fun pedirPermisoAvisos() {
+        if (usuario != null && !permisoAvisos.concedido() && !permisoAvisos.yaSePregunto()) permisoAvisos.solicitar()
+    }
+
     // Permiso de ubicación.
     val permiso = rememberPermisoUbicacion { aceptado ->
         // Si lo niega se queda en el centro de Morelia.
         if (aceptado) locationVm.usarUbicacionActual()
+        pedirPermisoAvisos()
     }
 
     // ViewModel de la comparación de precios formal vs informal.
@@ -174,6 +196,16 @@ fun MainFlow(usuario: Usuario?, cerrandoSesion: Boolean, onLogout: () -> Unit) {
         factory = viewModelFactory { initializer { CuentaViewModel(AppContainer.cuentaRepository) } },
     )
     val cuenta by cuentaVm.state.collectAsStateWithLifecycle()
+
+    // ViewModel de los avisos de precio (campana y alertas). Uno por cuenta.
+    val alertasVm: AlertasViewModel = viewModel(
+        key = "alertas-${usuario?.id ?: "invitado"}",
+        factory = viewModelFactory { initializer { AlertasViewModel(AppContainer.alertasRepository) } },
+    )
+    val alertas by alertasVm.state.collectAsStateWithLifecycle()
+    // Avisos que llegan por push con la app abierta, y la notificación del sistema que el usuario tocó.
+    val avisosLlegados by EventosAvisos.llegadas.collectAsStateWithLifecycle()
+    val abrirAvisosPendiente by EventosAvisos.abrirAvisos.collectAsStateWithLifecycle()
     val sesionIniciada = usuario != null
     // Indicador y animación del carrito en la barra inferior (como invitado no hay canastas).
     val numeroCanastas = if (sesionIniciada) canasta.numeroCanastas ?: 0 else 0
@@ -221,7 +253,9 @@ fun MainFlow(usuario: Usuario?, cerrandoSesion: Boolean, onLogout: () -> Unit) {
     // Abre la comparación de una presentación. Se pide aquí mismo (no solo en el LaunchedEffect) para
     // que la pantalla nunca muestre, ni un instante, la comparación de otra presentación.
     fun abrirComparacion(id: Int) {
+        if (destino != Destino.COMPARACION) regresoComparacion = destino.name
         presentacionId = id
+        creandoAlerta = false
         // Forzada: si la comunidad verificó un precio desde la última vez, debe aparecer ya.
         comparisonVm.cargar(id, ubicacion.ubicacion, ubicacion.radioKm, forzar = true)
         destino = Destino.COMPARACION
@@ -238,9 +272,10 @@ fun MainFlow(usuario: Usuario?, cerrandoSesion: Boolean, onLogout: () -> Unit) {
             comunidadVm.cargarMisReportes()
         }
     }
-    // En "Reportar precio", la lista de comercios cercanos sigue a la ubicación.
-    LaunchedEffect(destino, ubicacion.ubicacion, ubicacion.radioKm) {
-        if (destino == Destino.REPORTAR) comunidadVm.cargarComercios(ubicacion.ubicacion, ubicacion.radioKm)
+    // En "Reportar precio", la lista de comercios cercanos sigue a la ubicación. Usa su propio radio
+    // corto (RADIO_REPORTE_KM), no el de la cuenta: se reporta lo que se tiene a la mano.
+    LaunchedEffect(destino, ubicacion.ubicacion) {
+        if (destino == Destino.REPORTAR) comunidadVm.cargarComercios(ubicacion.ubicacion)
     }
 
     // El perfil trae el radio de búsqueda guardado en la cuenta; en cuanto llega (o cambia en "Cuenta")
@@ -296,8 +331,11 @@ fun MainFlow(usuario: Usuario?, cerrandoSesion: Boolean, onLogout: () -> Unit) {
     LaunchedEffect(Unit) {
         if (permiso.concedido()) {
             locationVm.arrancarConUbicacionActual()
+            pedirPermisoAvisos()
         } else if (!permiso.yaSePregunto()) {
-            permiso.solicitar()
+            permiso.solicitar() // el de notificaciones se pide al responder este
+        } else {
+            pedirPermisoAvisos()
         }
     }
 
@@ -310,7 +348,7 @@ fun MainFlow(usuario: Usuario?, cerrandoSesion: Boolean, onLogout: () -> Unit) {
     // "Reportar precio" (botón + de la barra o desde una comparación, con el producto ya elegido).
     fun abrirReporte(producto: Producto? = null, presentacion: Presentacion? = null) {
         if (destino != Destino.REPORTAR) regresoReporte = destino.name
-        comunidadVm.iniciarReporte(producto, presentacion, ubicacion.ubicacion, ubicacion.radioKm)
+        comunidadVm.iniciarReporte(producto, presentacion, ubicacion.ubicacion)
         destino = Destino.REPORTAR
     }
 
@@ -323,6 +361,34 @@ fun MainFlow(usuario: Usuario?, cerrandoSesion: Boolean, onLogout: () -> Unit) {
 
     fun abrirCuenta() {
         destino = Destino.CUENTA
+    }
+
+    // La campana: abre los avisos y, con sesión, los marca como vistos.
+    fun abrirAvisos(pestana: PestanaAvisos = PestanaAvisos.AVISOS) {
+        // Desde la comparación se vuelve al Inicio: la comparación puede haberse abierto desde los avisos
+        // y "atrás" quedaría dando vueltas entre las dos pantallas.
+        if (destino != Destino.AVISOS) regresoAvisos = if (destino == Destino.COMPARACION) Destino.INICIO.name else destino.name
+        pestanaAvisos = pestana.name
+        destino = Destino.AVISOS
+        if (sesionIniciada) alertasVm.abrir()
+    }
+
+    // Contador de la campana: al entrar con sesión, al volver al Inicio o a Mayor ahorro, y cada vez que
+    // llega un aviso por push con la app abierta.
+    val conCampana = destino == Destino.INICIO || destino == Destino.MAYOR_AHORRO
+    LaunchedEffect(sesionIniciada, conCampana, avisosLlegados) {
+        if (sesionIniciada && conCampana) alertasVm.cargarNoLeidos()
+    }
+    // Si la pantalla de avisos está abierta cuando llega uno, se recarga para que aparezca.
+    LaunchedEffect(avisosLlegados) {
+        if (sesionIniciada && destino == Destino.AVISOS && avisosLlegados > 0) alertasVm.abrir()
+    }
+    // El usuario tocó la notificación del sistema: se abre la campana (solo si hay sesión).
+    LaunchedEffect(abrirAvisosPendiente, sesionIniciada) {
+        if (abrirAvisosPendiente && sesionIniciada) {
+            EventosAvisos.aperturaAtendida()
+            abrirAvisos()
+        }
     }
 
     fun abrirComunidad(pestana: PestanaComunidad) {
@@ -341,7 +407,8 @@ fun MainFlow(usuario: Usuario?, cerrandoSesion: Boolean, onLogout: () -> Unit) {
     // En el Inicio no se intercepta: el sistema cierra la app.
     ManejarAtras(enabled = destino != Destino.INICIO) {
         when (destino) {
-            Destino.COMPARACION -> { destino = Destino.MAYOR_AHORRO }
+            Destino.COMPARACION -> { destino = Destino.valueOf(regresoComparacion) }
+            Destino.AVISOS -> { destino = Destino.valueOf(regresoAvisos) }
             Destino.MAYOR_AHORRO -> irAlInicio()
             Destino.RECOMENDACION -> { destino = Destino.CANASTA }
             Destino.CANASTA -> { destino = Destino.CANASTAS }
@@ -402,6 +469,8 @@ fun MainFlow(usuario: Usuario?, cerrandoSesion: Boolean, onLogout: () -> Unit) {
             onReportar = { abrirReporte() },
             onMapa = { abrirMapa() },
             onPerfil = { abrirCuenta() },
+            onAlertas = { abrirAvisos() },
+            noLeidos = if (sesionIniciada) alertas.noLeidos else 0,
             onComunidad = { abrirComunidad(PestanaComunidad.POR_VERIFICAR) },
             porVerificar = (comunidad.pendientes as? UiState.Success)?.data?.size ?: 0,
         )
@@ -448,6 +517,8 @@ fun MainFlow(usuario: Usuario?, cerrandoSesion: Boolean, onLogout: () -> Unit) {
                 },
                 onVolver = ::irAlInicio,
                 onInicio = ::irAlInicio,
+                onAlertas = { abrirAvisos() },
+                noLeidos = if (sesionIniciada) alertas.noLeidos else 0,
             )
         }
 
@@ -466,12 +537,29 @@ fun MainFlow(usuario: Usuario?, cerrandoSesion: Boolean, onLogout: () -> Unit) {
                 estado = estadoDetalle,
                 titulo = producto?.nombre ?: "Comparación de precios",
                 subtitulo = presentacion?.etiqueta ?: "",
-                onVolver = { destino = Destino.MAYOR_AHORRO },
+                onVolver = { destino = Destino.valueOf(regresoComparacion) },
                 onComoLlegar = { lat, lng -> comoLlegar(lat, lng) },
                 onReintentar = comparisonVm::actualizar,
                 onReportar = { abrirReporte(producto, presentacion) },
+                // Como invitado no hay alertas: el botón no aparece.
+                onAvisarme = if (sesionIniciada) ({ creandoAlerta = true }) else null,
             )
         }
+
+        Destino.AVISOS -> AvisosContent(
+            sesionIniciada = sesionIniciada,
+            pestana = PestanaAvisos.valueOf(pestanaAvisos),
+            avisos = alertas.avisos,
+            alertas = alertas.alertas,
+            onPestana = { pestanaAvisos = it.name },
+            onAbrirAviso = { id -> abrirComparacion(id) },
+            onAbrirAlerta = { id -> abrirComparacion(id) },
+            onActiva = alertasVm::cambiarActiva,
+            onEliminar = alertasVm::eliminar,
+            onReintentar = alertasVm::abrir,
+            onIniciarSesion = onLogout,
+            onVolver = { destino = Destino.valueOf(regresoAvisos) },
+        )
 
         Destino.CANASTAS -> CanastasContent(
             sesionIniciada = sesionIniciada,
@@ -536,7 +624,9 @@ fun MainFlow(usuario: Usuario?, cerrandoSesion: Boolean, onLogout: () -> Unit) {
             busqueda = comunidad.busqueda,
             resultados = comunidad.productos.mapLista { it.aProductoBusquedaUi() },
             comercios = comunidad.comercios.mapLista { it.aComercioUi() },
-            comercioElegido = comunidad.ubicacionId,
+            busquedaComercio = comunidad.busquedaComercio,
+            comerciosEncontrados = comunidad.comerciosEncontrados.mapLista { it.aComercioUi() },
+            comercioElegido = comunidad.comercioElegido?.aComercioUi(),
             precioTexto = comunidad.precioTexto,
             errorPrecio = comunidad.errorPrecio,
             enviando = comunidad.enviando,
@@ -546,11 +636,14 @@ fun MainFlow(usuario: Usuario?, cerrandoSesion: Boolean, onLogout: () -> Unit) {
             onBuscar = comunidadVm::buscarProductos,
             onElegirPresentacion = comunidadVm::elegirPresentacion,
             onCambiarProducto = comunidadVm::cambiarProducto,
+            onBusquedaComercioChange = comunidadVm::onBusquedaComercioChange,
+            onBuscarComercio = comunidadVm::buscarComercios,
             onElegirComercio = comunidadVm::elegirComercio,
+            onCambiarComercio = comunidadVm::cambiarComercio,
             onPrecioChange = comunidadVm::onPrecioChange,
             // Al enviarse, se muestra en "Mis reportes" como pendiente.
             onEnviar = { comunidadVm.enviar { abrirComunidad(PestanaComunidad.MIS_REPORTES) } },
-            onReintentarComercios = { comunidadVm.cargarComercios(ubicacion.ubicacion, ubicacion.radioKm) },
+            onReintentarComercios = { comunidadVm.cargarComercios(ubicacion.ubicacion) },
             onIniciarSesion = onLogout,
             onVolver = { destino = Destino.valueOf(regresoReporte) },
         )
@@ -650,16 +743,37 @@ fun MainFlow(usuario: Usuario?, cerrandoSesion: Boolean, onLogout: () -> Unit) {
     }
 
     AvisoTemporal(
-        mensaje = canasta.aviso ?: comunidad.aviso ?: cuenta.aviso,
+        mensaje = canasta.aviso ?: comunidad.aviso ?: alertas.aviso ?: cuenta.aviso,
         onOcultar = {
             when {
                 canasta.aviso != null -> canastaVm.avisoMostrado()
                 comunidad.aviso != null -> comunidadVm.avisoMostrado()
+                alertas.aviso != null -> alertasVm.avisoMostrado()
                 else -> cuentaVm.avisoMostrado()
             }
         },
         modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 110.dp),
     )
+
+    if (creandoAlerta && destino == Destino.COMPARACION && presentacionId >= 0) {
+        val encontrados = (search.resultados as? UiState.Success)?.data.orEmpty()
+        val producto = encontrados.firstOrNull { p -> p.presentaciones.any { it.id == presentacionId } }
+        val presentacion = producto?.presentaciones?.firstOrNull { it.id == presentacionId }
+        // El precio vigente más bajo de la zona, para orientar el objetivo (los desactualizados no cuentan).
+        val masBajo = (comparacion as? UiState.Success)?.data?.comercios
+            ?.filterNot { it.desactualizado }?.minOfOrNull { it.precio }
+        val id = presentacionId
+        CrearAlertaDialog(
+            producto = if (producto != null && presentacion != null) "${producto.nombre} · ${presentacion.etiqueta}" else "Este producto",
+            precioMasBajo = masBajo,
+            radioKm = ubicacion.radioKm,
+            creando = alertas.creando,
+            onCrear = { objetivo ->
+                alertasVm.crear(id, objetivo, ubicacion.ubicacion, ubicacion.radioKm.toDouble()) { creandoAlerta = false }
+            },
+            onDismiss = { creandoAlerta = false },
+        )
+    }
 
     if (agregandoId >= 0) {
         val encontrados = (search.resultados as? UiState.Success)?.data.orEmpty()

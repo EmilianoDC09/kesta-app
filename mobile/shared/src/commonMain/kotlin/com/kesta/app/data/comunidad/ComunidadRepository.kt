@@ -9,6 +9,11 @@ import com.kesta.app.data.location.Location
 interface ComunidadRepository {
     /** Comercios verificados cerca del usuario, del más cercano al más lejano (CAT-05). */
     suspend fun comerciosCercanos(origen: Location, radioKm: Int): Result<List<ComercioCercano>>
+    /**
+     * Comercios verificados cuyo nombre, dirección o mercado contiene [texto] (mínimo 2 letras),
+     * hasta [radioKm] y del más cercano al más lejano. Para cuando el comercio no aparece entre los cercanos.
+     */
+    suspend fun buscarComercios(origen: Location, texto: String, radioKm: Int): Result<List<ComercioCercano>>
     /** El reporte entra como pendiente: no se ve en la comparación hasta que lo confirmen (COM-02). */
     suspend fun reportar(presentacionId: Int, ubicacionId: Int, precio: Double): Result<ReporteEnviado>
     /** Reportes de otros usuarios cerca, sin los propios ni los ya votados (COM-04). */

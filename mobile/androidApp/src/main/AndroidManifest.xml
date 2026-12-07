@@ -15,6 +15,15 @@
             android:name="com.google.android.geo.API_KEY"
             android:value="${MAPS_API_KEY}" />
 
+        <!-- Tarea 5: recibe los avisos de bajada de precio de FCM, tambien con la app cerrada. -->
+        <service
+            android:name=".push.KestaMessagingService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
+
         <activity
             android:exported="true"
             android:name=".MainActivity">
@@ -29,5 +38,7 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <!-- Android 13+: mostrar notificaciones (avisos de bajada de precio). Se pide en tiempo de ejecucion. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
 </manifest>

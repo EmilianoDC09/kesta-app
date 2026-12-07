@@ -21,6 +21,12 @@ import com.kesta.app.ui.ofertas.iconoDe
 /** Confirmaciones (y rechazos) que necesita un reporte; el servidor usa el mismo valor por defecto. */
 const val VOTOS_REQUERIDOS = 2
 
+/** Radio de los comercios que se ofrecen al reportar un precio: los que el usuario tiene a la mano. */
+const val RADIO_REPORTE_KM = 2
+
+/** Hasta dónde llega el buscador de comercios del reporte (el máximo que acepta el servidor). */
+const val RADIO_BUSQUEDA_COMERCIO_KM = 50
+
 const val NO_PUEDES_VERIFICAR_EL_PROPIO =
     "Otros usuarios deben confirmarlo: no puedes verificar tu propio reporte."
 

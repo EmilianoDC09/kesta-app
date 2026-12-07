@@ -27,7 +27,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -58,6 +57,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.kesta.app.core.ui.UiState
+import com.kesta.app.ui.components.BotonAvisos
 import com.kesta.app.data.auth.Usuario
 import com.kesta.app.ui.components.KestaAvatar
 import com.kesta.app.ui.components.KestaBottomBar
@@ -103,6 +103,8 @@ fun MayorAhorroContent(
     onBuscar: (String) -> Unit = {},
     onVolver: () -> Unit = {},
     onAlertas: () -> Unit = {},
+    /** Avisos de precio sin ver: el contador de la campana. */
+    noLeidos: Int = 0,
     onReintentar: () -> Unit = {},
     /** Abre la pantalla de comparación de la presentación indicada (por id). */
     onVerDetalle: (Int) -> Unit = {},
@@ -136,6 +138,7 @@ fun MayorAhorroContent(
                 onBuscar = { onBuscar(consulta.trim()) },
                 onVolver = onVolver,
                 onAlertas = onAlertas,
+                noLeidos = noLeidos,
                 onLogout = onLogout,
             )
 
@@ -238,6 +241,7 @@ private fun Encabezado(
     onBuscar: () -> Unit,
     onVolver: () -> Unit,
     onAlertas: () -> Unit,
+    noLeidos: Int,
     onLogout: () -> Unit,
 ) {
     Column(
@@ -259,16 +263,7 @@ private fun Encabezado(
                 Text("Mayor ahorro", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
                 Text("Mejores ofertas en tu zona", color = Color.White.copy(alpha = 0.7f), fontSize = 13.sp)
             }
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.2f))
-                    .clickable(onClick = onAlertas),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(Icons.Filled.Notifications, contentDescription = "Alertas", tint = Color.White)
-            }
+            BotonAvisos(noLeidos = noLeidos, onClick = onAlertas)
             Spacer(Modifier.width(10.dp))
             KestaAvatar(usuario, cerrandoSesion, onLogout)
         }

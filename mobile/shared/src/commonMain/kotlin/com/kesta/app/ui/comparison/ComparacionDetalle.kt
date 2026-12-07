@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -70,6 +71,8 @@ fun ComparacionDetalleContent(
     modifier: Modifier = Modifier,
     /** "¿Viste otro precio?": abre el reporte de precio con este producto ya elegido. */
     onReportar: (() -> Unit)? = null,
+    /** "Avisarme si baja": crea una alerta de precio. Null = no se muestra (invitado). */
+    onAvisarme: (() -> Unit)? = null,
 ) {
     SystemBarsIcons(lightIcons = true)
     val datos = (estado as? UiState.Success)?.data
@@ -108,7 +111,7 @@ fun ComparacionDetalleContent(
                         ) { Text("Reintentar") }
                     }
 
-                    is UiState.Success -> Detalle(estado.data, onComoLlegar, onReportar)
+                    is UiState.Success -> Detalle(estado.data, onComoLlegar, onReportar, onAvisarme)
                 }
             }
         }
@@ -146,12 +149,27 @@ private fun Detalle(
     detalle: DetalleComparacionUi,
     onComoLlegar: (Double, Double) -> Unit,
     onReportar: (() -> Unit)?,
+    onAvisarme: (() -> Unit)?,
 ) {
     LazyColumn(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 32.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         item { Veredicto(detalle) }
+        if (onAvisarme != null) {
+            item {
+                OutlinedButton(
+                    onClick = onAvisarme,
+                    shape = KestaControlShape,
+                    border = BorderStroke(1.dp, KestaGreen),
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
+                ) {
+                    Icon(Icons.Filled.Notifications, contentDescription = null, tint = KestaGreen, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Avisarme si baja", color = KestaGreen, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 ResumenCanalCard(detalle.formal, Modifier.weight(1f))

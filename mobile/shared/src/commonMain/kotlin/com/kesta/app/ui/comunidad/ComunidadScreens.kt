@@ -74,7 +74,7 @@ private const val INICIA_SESION = "Inicia sesión para reportar y verificar prec
 
 /**
  * Reportar el precio que el usuario vio: producto y presentación (buscados en el catálogo), comercio
- * de la lista de cercanos y precio capturado.
+ * (de los que están a menos de [RADIO_REPORTE_KM] km, o buscado por nombre si no aparece) y precio capturado.
  */
 @Composable
 fun ReportarPrecioContent(
@@ -83,8 +83,12 @@ fun ReportarPrecioContent(
     productoElegido: String?,
     busqueda: String,
     resultados: UiState<List<ProductoBusquedaUi>>,
+    /** Comercios a menos de [RADIO_REPORTE_KM] km. */
     comercios: UiState<List<ComercioUi>>,
-    comercioElegido: Int?,
+    busquedaComercio: String,
+    comerciosEncontrados: UiState<List<ComercioUi>>,
+    /** El comercio elegido; null para mostrar los cercanos y el buscador. */
+    comercioElegido: ComercioUi?,
     precioTexto: String,
     errorPrecio: String?,
     enviando: Boolean,
@@ -95,7 +99,10 @@ fun ReportarPrecioContent(
     onBuscar: () -> Unit,
     onElegirPresentacion: (productoId: Int, presentacionId: Int) -> Unit,
     onCambiarProducto: () -> Unit,
+    onBusquedaComercioChange: (String) -> Unit,
+    onBuscarComercio: () -> Unit,
     onElegirComercio: (Int) -> Unit,
+    onCambiarComercio: () -> Unit,
     onPrecioChange: (String) -> Unit,
     onEnviar: () -> Unit,
     onReintentarComercios: () -> Unit,
@@ -142,7 +149,8 @@ fun ReportarPrecioContent(
                         is UiState.Error -> item { TextoSuave(resultados.message, error = true) }
                         is UiState.Success -> {
                             item { TextoSuave("Toca la presentación que viste:") }
-                            items(resultados.data, key = { it.productoId }) { p ->
+                            // Las claves llevan prefijo: un id de producto puede coincidir con el de un comercio.
+                            items(resultados.data, key = { "producto-${it.productoId}" }) { p ->
                                 ProductoParaElegir(p, onElegirPresentacion)
                             }
                         }
@@ -150,14 +158,47 @@ fun ReportarPrecioContent(
                 }
 
                 item { Paso("2", "Comercio") }
-                when (comercios) {
-                    UiState.Idle, UiState.Loading -> item { CargandoPequeno() }
-                    UiState.Empty -> item { TextoSuave("No hay comercios verificados cerca de tu ubicación.") }
-                    is UiState.Error -> item {
-                        TextoSuave("${comercios.message} Toca para reintentar.", error = true, onClick = onReintentarComercios)
+                if (comercioElegido != null) {
+                    item { ComercioElegido(comercioElegido, onCambiarComercio) }
+                } else {
+                    item {
+                        KestaTextField(
+                            value = busquedaComercio,
+                            onValueChange = onBusquedaComercioChange,
+                            placeholder = "¿No aparece? Búscalo por nombre o calle",
+                            imeAction = ImeAction.Search,
+                            onImeAction = onBuscarComercio,
+                        )
                     }
-                    is UiState.Success -> items(comercios.data, key = { it.ubicacionId }) { c ->
-                        ComercioParaElegir(c, elegido = c.ubicacionId == comercioElegido) { onElegirComercio(c.ubicacionId) }
+                    if (busquedaComercio.trim().length < 2) {
+                        when (comercios) {
+                            UiState.Idle, UiState.Loading -> item { CargandoPequeno() }
+                            UiState.Empty -> item {
+                                TextoSuave("No hay comercios verificados a menos de $RADIO_REPORTE_KM km. Búscalo por nombre arriba.")
+                            }
+                            is UiState.Error -> item {
+                                TextoSuave("${comercios.message} Toca para reintentar.", error = true, onClick = onReintentarComercios)
+                            }
+                            is UiState.Success -> {
+                                item { TextoSuave("A menos de $RADIO_REPORTE_KM km de ti:") }
+                                items(comercios.data, key = { "cercano-${it.ubicacionId}" }) { c ->
+                                    ComercioParaElegir(c, elegido = false) { onElegirComercio(c.ubicacionId) }
+                                }
+                            }
+                        }
+                    } else {
+                        when (comerciosEncontrados) {
+                            UiState.Idle, UiState.Loading -> item { CargandoPequeno() }
+                            UiState.Empty -> item {
+                                TextoSuave("No encontramos comercios verificados con ese nombre a menos de $RADIO_BUSQUEDA_COMERCIO_KM km.")
+                            }
+                            is UiState.Error -> item {
+                                TextoSuave("${comerciosEncontrados.message} Toca para reintentar.", error = true, onClick = onBuscarComercio)
+                            }
+                            is UiState.Success -> items(comerciosEncontrados.data, key = { "encontrado-${it.ubicacionId}" }) { c ->
+                                ComercioParaElegir(c, elegido = false) { onElegirComercio(c.ubicacionId) }
+                            }
+                        }
                     }
                 }
 
@@ -216,6 +257,30 @@ private fun ProductoElegido(texto: String, onCambiar: () -> Unit) {
         Text(com.kesta.app.ui.ofertas.iconoDe(texto), fontSize = 24.sp)
         Spacer(Modifier.width(10.dp))
         Text(texto, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = KestaTextPrimary, modifier = Modifier.weight(1f))
+        Text(
+            "Cambiar",
+            color = KestaGreen,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable(onClick = onCambiar).padding(6.dp),
+        )
+    }
+}
+
+@Composable
+private fun ComercioElegido(comercio: ComercioUi, onCambiar: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(KestaGreenLight)
+            .padding(horizontal = 12.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(comercio.nombre, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = KestaTextPrimary)
+                if (comercio.canal.isNotBlank()) EtiquetaCanal(comercio.canal, comercio.informal)
+            }
+            Text(comercio.detalle, fontSize = 12.sp, color = KestaTextMuted)
+        }
         Text(
             "Cambiar",
             color = KestaGreen,

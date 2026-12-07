@@ -18,10 +18,16 @@ ktor = "3.5.0"
 kotlinxSerialization = "1.10.0"
 composeIcons = "1.7.3"
 mapsCompose = "9.0.1"
+firebaseBom = "35.1.0"
+kotlinxCoroutines = "1.11.0"
 
 [libraries]
 # Google Maps para Compose (incluye el Maps SDK de Android). Solo se usa en androidMain.
 maps-compose = { module = "com.google.maps.android:maps-compose", version.ref = "mapsCompose" }
+# Firebase Cloud Messaging (tarea 5: avisos de bajada de precio). Solo Android; versiones por el BoM.
+kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "kotlinxCoroutines" }
+firebase-bom = { module = "com.google.firebase:firebase-bom", version.ref = "firebaseBom" }
+firebase-messaging = { module = "com.google.firebase:firebase-messaging" }
 compose-materialIconsCore = { module = "org.jetbrains.compose.material:material-icons-core", version.ref = "composeIcons" }
 kotlin-test = { module = "org.jetbrains.kotlin:kotlin-test", version.ref = "kotlin" }
 kotlin-testJunit = { module = "org.jetbrains.kotlin:kotlin-test-junit", version.ref = "kotlin" }

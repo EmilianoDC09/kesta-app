@@ -13,13 +13,21 @@ import io.ktor.client.request.setBody
 
 class KtorComunidadRepository(private val client: HttpClient) : ComunidadRepository {
 
-    override suspend fun comerciosCercanos(origen: Location, radioKm: Int): Result<List<ComercioCercano>> {
+    override suspend fun comerciosCercanos(origen: Location, radioKm: Int): Result<List<ComercioCercano>> =
+        pedirComercios(origen, radioKm, texto = null, limite = 20)
+
+    override suspend fun buscarComercios(origen: Location, texto: String, radioKm: Int): Result<List<ComercioCercano>> =
+        pedirComercios(origen, radioKm, texto = texto.trim().take(100), limite = 20)
+
+    private suspend fun pedirComercios(origen: Location, radioKm: Int, texto: String?, limite: Int): Result<List<ComercioCercano>> {
         val r = safeRequest {
             client.get("comercios/cercanos") {
                 parameter("lat", origen.lat)
                 parameter("lng", origen.lng)
-                parameter("radioKm", radioKm)
-                parameter("limite", 50)
+                // El servidor acepta hasta 50 km.
+                parameter("radioKm", radioKm.coerceIn(1, 50))
+                parameter("limite", limite)
+                if (texto != null) parameter("q", texto)
             }
         }.getOrElse { return Result.failure(it) }
         val cuerpo = r.bodyOrNull<ComerciosCercanosDto>() ?: return invalida()

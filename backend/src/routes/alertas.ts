@@ -4,7 +4,7 @@ import { query, queryOne } from '../db';
 import { AppError, conflicto, idParam, noEncontrado, parse } from '../errors';
 import { requiereAuth, requiereRol } from '../middleware/auth';
 import { envoltura, paginacionSchema, paginar } from '../pagination';
-import { evaluarAlertas } from '../services/alertas';
+import { evaluarAlertaRecienConfigurada, evaluarAlertas } from '../services/alertas';
 
 const MAX_ALERTAS = 30;
 
@@ -34,12 +34,16 @@ dispositivos.delete('/:dispositivoId', async (req, res) => {
 export const alertas = Router();
 alertas.use(requiereAuth);
 
+// LEFT JOIN: una presentacion sin marca o sin unidad (frecuente en la carga de Profeco) no debe desaparecer de la lista.
 const SELECT_ALERTA = `
-  SELECT a.id, a.presentacion_id AS "presentacionId", pr.nombre || ' ' || m.nombre AS producto, a.precio_objetivo AS "precioObjetivo",
+  SELECT a.id, a.presentacion_id AS "presentacionId",
+         concat_ws(' ', pr.nombre, m.nombre, rtrim(to_char(pres.cantidad, 'FM999999990.##'), '.') || ' ' || u.abreviatura) AS producto,
+         a.precio_objetivo AS "precioObjetivo",
          json_build_object('lat', ST_Y(a.centro::geometry), 'lng', ST_X(a.centro::geometry)) AS centro,
-         a.radio_km AS "radioKm", a.activa, a.fecha_creacion AS "fechaCreacion"
+         a.radio_km AS "radioKm", a.activa, a.ultimo_precio_notificado AS "ultimoPrecioNotificado", a.fecha_creacion AS "fechaCreacion"
   FROM alertas_precio a JOIN presentaciones pres ON pres.id = a.presentacion_id
-  JOIN productos pr ON pr.id = pres.producto_id JOIN marcas m ON m.id = pres.marca_id`;
+  JOIN productos pr ON pr.id = pres.producto_id
+  LEFT JOIN marcas m ON m.id = pres.marca_id LEFT JOIN unidades u ON u.id = pres.unidad_id`;
 
 const crearSchema = z.object({
   presentacionId: z.number().int().positive(),
@@ -48,17 +52,43 @@ const crearSchema = z.object({
   radioKm: z.number().positive().max(50).default(5),
 });
 
+/**
+ * Crea la alerta, o reemplaza la que el usuario ya tenia para esa presentacion (una por producto: tocar
+ * "Avisarme" dos veces no debe generar dos avisos iguales). 201 si es nueva, 200 si se reemplazo.
+ * Si un precio vigente ya cumple el objetivo, el aviso sale en este momento ("notificada": true).
+ */
 alertas.post('/', async (req, res) => {
   const b = parse(crearSchema, req.body);
+  const uid = req.usuario!.id;
   if (!(await queryOne('SELECT 1 FROM presentaciones WHERE id = $1', [b.presentacionId]))) throw new AppError(422, 'validacion', 'presentacionId no existe');
-  const n = (await queryOne<{ n: number }>('SELECT count(*)::int AS n FROM alertas_precio WHERE usuario_id = $1', [req.usuario!.id]))!.n;
-  if (n >= MAX_ALERTAS) throw conflicto(`Maximo ${MAX_ALERTAS} alertas por usuario`);
-  const r = await queryOne<{ id: number }>(
-    `INSERT INTO alertas_precio (usuario_id, presentacion_id, precio_objetivo, centro, radio_km)
-     VALUES ($1, $2, $3, ST_SetSRID(ST_MakePoint($5, $4), 4326)::geography, $6) RETURNING id`,
-    [req.usuario!.id, b.presentacionId, b.precioObjetivo, b.centro.lat, b.centro.lng, b.radioKm],
+
+  const previa = await queryOne<{ id: number }>(
+    'SELECT id FROM alertas_precio WHERE usuario_id = $1 AND presentacion_id = $2 ORDER BY id LIMIT 1',
+    [uid, b.presentacionId],
   );
-  res.status(201).json(await queryOne(`${SELECT_ALERTA} WHERE a.id = $1`, [r!.id]));
+  let id: number;
+  if (previa) {
+    await query(
+      `UPDATE alertas_precio SET precio_objetivo = $2, centro = ST_SetSRID(ST_MakePoint($4, $3), 4326)::geography, radio_km = $5,
+         activa = TRUE,
+         -- Mismo objetivo y ya activa: no se rearma, para no repetir un aviso que el usuario ya recibio.
+         ultimo_precio_notificado = CASE WHEN precio_objetivo <> $2 OR NOT activa THEN NULL ELSE ultimo_precio_notificado END
+       WHERE id = $1`,
+      [previa.id, b.precioObjetivo, b.centro.lat, b.centro.lng, b.radioKm],
+    );
+    id = previa.id;
+  } else {
+    const n = (await queryOne<{ n: number }>('SELECT count(*)::int AS n FROM alertas_precio WHERE usuario_id = $1', [uid]))!.n;
+    if (n >= MAX_ALERTAS) throw conflicto(`Maximo ${MAX_ALERTAS} alertas por usuario`);
+    const r = await queryOne<{ id: number }>(
+      `INSERT INTO alertas_precio (usuario_id, presentacion_id, precio_objetivo, centro, radio_km)
+       VALUES ($1, $2, $3, ST_SetSRID(ST_MakePoint($5, $4), 4326)::geography, $6) RETURNING id`,
+      [uid, b.presentacionId, b.precioObjetivo, b.centro.lat, b.centro.lng, b.radioKm],
+    );
+    id = r!.id;
+  }
+  const notificada = await evaluarAlertaRecienConfigurada(id);
+  res.status(previa ? 200 : 201).json({ ...(await queryOne(`${SELECT_ALERTA} WHERE a.id = $1`, [id])), notificada });
 });
 
 alertas.get('/', async (req, res) => {
@@ -89,7 +119,10 @@ alertas.put('/:alertaId', async (req, res) => {
     [id, req.usuario!.id, b.precioObjetivo ?? null, b.radioKm ?? null, b.activa ?? null],
   );
   if (!r) throw noEncontrado('Alerta');
-  res.json(await queryOne(`${SELECT_ALERTA} WHERE a.id = $1`, [id]));
+  // Nuevo objetivo, otro radio o reactivada: puede cumplirse ya con un precio vigente.
+  const cambioAlgo = b.precioObjetivo !== undefined || b.radioKm !== undefined || b.activa === true;
+  const notificada = cambioAlgo ? await evaluarAlertaRecienConfigurada(id) : false;
+  res.json({ ...(await queryOne(`${SELECT_ALERTA} WHERE a.id = $1`, [id])), notificada });
 });
 
 alertas.delete('/:alertaId', async (req, res) => {
@@ -102,16 +135,39 @@ alertas.delete('/:alertaId', async (req, res) => {
 export const notificaciones = Router();
 notificaciones.use(requiereAuth);
 
+async function contarNoLeidas(usuarioId: number): Promise<number> {
+  return (await queryOne<{ n: number }>('SELECT count(*)::int AS n FROM notificaciones WHERE usuario_id = $1 AND leida_en IS NULL', [usuarioId]))!.n;
+}
+
 notificaciones.get('/', async (req, res) => {
   const f = parse(paginacionSchema, req.query);
   const { limit, offset } = paginar(f);
   const rows = await query(
-    `SELECT id, alerta_id AS "alertaId", titulo, cuerpo, fecha_envio AS "fechaEnvio", count(*) OVER() AS total
+    `SELECT id, alerta_id AS "alertaId", presentacion_id AS "presentacionId", titulo, cuerpo, fecha_envio AS "fechaEnvio",
+            leida_en IS NOT NULL AS leida, count(*) OVER() AS total
      FROM notificaciones WHERE usuario_id = $1 ORDER BY fecha_envio DESC, id DESC LIMIT $2 OFFSET $3`,
     [req.usuario!.id, limit, offset],
   );
   const total = rows[0] ? Number(rows[0].total) : 0;
-  res.json(envoltura(rows.map(({ total: _t, ...r }) => r), f, total));
+  res.json({ ...envoltura(rows.map(({ total: _t, ...r }) => r), f, total), noLeidas: await contarNoLeidas(req.usuario!.id) });
+});
+
+// Contador de la campana del Inicio. Ligero: la app lo pide al volver al Inicio y al llegar un aviso.
+notificaciones.get('/no-leidas', async (req, res) => {
+  res.json({ noLeidas: await contarNoLeidas(req.usuario!.id) });
+});
+
+// Marca como leidos los avisos indicados, o todos si no se manda "ids" (al abrir la campana).
+notificaciones.post('/leidas', async (req, res) => {
+  const b = parse(z.object({ ids: z.array(z.number().int().positive()).max(200).optional() }), req.body ?? {});
+  const params: unknown[] = [req.usuario!.id];
+  let filtro = '';
+  if (b.ids?.length) {
+    params.push(b.ids);
+    filtro = 'AND id = ANY($2::int[])';
+  }
+  await query(`UPDATE notificaciones SET leida_en = CURRENT_TIMESTAMP WHERE usuario_id = $1 AND leida_en IS NULL ${filtro}`, params);
+  res.json({ noLeidas: await contarNoLeidas(req.usuario!.id) });
 });
 
 // ---- ALE-08: se monta en /admin/alertas

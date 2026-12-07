@@ -14,6 +14,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { PoolClient } from 'pg';
 import { pool } from '../../db';
+import { evaluarAlertas } from '../../services/alertas';
 import { coordenadasDeDireccion } from '../../services/geocodificacion';
 import { obtenerProductoCanonico } from '../canasta';
 import { normalizarTexto } from '../transformar';
@@ -455,6 +456,15 @@ export async function sincronizar(o: Opciones): Promise<boolean> {
     if (o.aplicar) {
       await client.query('COMMIT');
       console.log('\nCarga aplicada.');
+      if (k.cargadas > 0) {
+        // Precios nuevos de Profeco tambien pueden cumplir alertas (tarea 5). Un fallo aqui no invalida la carga.
+        try {
+          const ev = await evaluarAlertas();
+          console.log(`Alertas evaluadas: ${ev.alertasEvaluadas}, notificaciones enviadas: ${ev.notificacionesEnviadas}`);
+        } catch (e) {
+          console.error('La carga quedo aplicada, pero fallo la evaluacion de alertas', e);
+        }
+      }
     } else {
       await client.query('ROLLBACK');
       console.log('\nSimulacion: no se guardo nada. Usa --aplicar para cargar.');

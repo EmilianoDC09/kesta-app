@@ -1,3 +1,5 @@
 <resources>
     <string name="app_name">Kesta</string>
+    <string name="canal_alertas_nombre">Bajadas de precio</string>
+    <string name="canal_alertas_descripcion">Avisos cuando un producto que te interesa baja del precio que esperas en un comercio cercano.</string>
 </resources>

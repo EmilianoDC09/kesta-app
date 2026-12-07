@@ -26,7 +26,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -57,6 +56,7 @@ import com.kesta.app.ui.components.KestaBottomBar
 import com.kesta.app.ui.components.KestaSearchField
 import com.kesta.app.ui.components.KestaTab
 import com.kesta.app.ui.components.SystemBarsIcons
+import com.kesta.app.ui.components.BotonAvisos
 import com.kesta.app.ui.components.rememberControlBarraInferior
 import com.kesta.app.ui.theme.KestaBorder
 import com.kesta.app.ui.theme.KestaGold
@@ -135,6 +135,8 @@ fun HomeContent(
     /** El usuario eligió una opción del menú: true = mi ubicación actual, false = centro de Morelia. */
     onElegirUbicacion: (usarUbicacionActual: Boolean) -> Unit = {},
     onAlertas: () -> Unit = {},
+    /** Avisos de precio sin ver: el contador de la campana. */
+    noLeidos: Int = 0,
     onVerMayorAhorro: () -> Unit = {},
     onVerAlertas: () -> Unit = {},
     onVerServicios: () -> Unit = {},
@@ -172,6 +174,7 @@ fun HomeContent(
                 onBuscar = buscar,
                 onElegirUbicacion = onElegirUbicacion,
                 onAlertas = onAlertas,
+                noLeidos = noLeidos,
                 onLogout = onLogout,
             )
 
@@ -291,6 +294,7 @@ private fun HomeHeader(
     onBuscar: () -> Unit,
     onElegirUbicacion: (Boolean) -> Unit,
     onAlertas: () -> Unit,
+    noLeidos: Int,
     onLogout: () -> Unit,
 ) {
     var menuUbicacion by remember { mutableStateOf(false) }
@@ -332,16 +336,7 @@ private fun HomeHeader(
                     }
                 }
             }
-            Box(
-                modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.2f))
-                    .clickable(onClick = onAlertas),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(Icons.Filled.Notifications, contentDescription = "Alertas", tint = Color.White)
-            }
+            BotonAvisos(noLeidos = noLeidos, onClick = onAlertas)
             Spacer(Modifier.width(10.dp))
             KestaAvatar(usuario, cerrandoSesion, onLogout)
         }

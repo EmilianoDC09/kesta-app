@@ -2,7 +2,8 @@ import request from 'supertest';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { crearApp } from '../src/app';
 import { config } from '../src/config';
-import { pool } from '../src/db';
+import { pool, query } from '../src/db';
+import { reiniciarPushParaPruebas } from '../src/services/push';
 import { PASSWORD_SEED, sembrar } from '../src/scripts/seed';
 
 const app = crearApp();
@@ -350,15 +351,31 @@ describe('alertas y notificaciones', () => {
     const a = await request(app).post(`${api}/alertas`).set(bearer(maria.token)).send({ presentacionId: 3, precioObjetivo: 25, centro: CENTRO, radioKm: 5 });
     expect(a.status).toBe(201);
     expect(a.body.precioObjetivo).toBe(25);
+    // El precio vigente (24.50) ya cumple el objetivo: el aviso sale al crear la alerta, sin esperar otro precio.
+    expect(a.body.notificada).toBe(true);
 
     const e1 = await request(app).post(`${api}/admin/alertas/evaluar`).set(bearer(admin.token)).send({});
-    expect(e1.body.notificacionesEnviadas).toBe(1);
-    const e2 = await request(app).post(`${api}/admin/alertas/evaluar`).set(bearer(admin.token)).send({});
-    expect(e2.body.notificacionesEnviadas).toBe(0); // no repite
+    expect(e1.body.notificacionesEnviadas).toBe(0); // no repite
 
     const n = await request(app).get(`${api}/notificaciones`).set(bearer(maria.token));
     expect(n.body.total).toBe(1);
+    expect(n.body.noLeidas).toBe(1);
+    expect(n.body.datos[0]).toMatchObject({ leida: false, presentacionId: 3, alertaId: a.body.id });
     expect(n.body.datos[0].cuerpo).toContain('24.50');
+
+    // Tocar "Avisarme" otra vez con el mismo objetivo reemplaza la alerta y no repite el aviso.
+    const otra = await request(app).post(`${api}/alertas`).set(bearer(maria.token)).send({ presentacionId: 3, precioObjetivo: 25, centro: CENTRO, radioKm: 5 });
+    expect(otra.status).toBe(200);
+    expect(otra.body).toMatchObject({ id: a.body.id, notificada: false });
+    expect((await request(app).get(`${api}/alertas`).set(bearer(maria.token))).body.datos).toHaveLength(1);
+
+    // La campana: al abrirla se marcan como leidos.
+    expect((await request(app).get(`${api}/notificaciones/no-leidas`).set(bearer(maria.token))).body.noLeidas).toBe(1);
+    const leidas = await request(app).post(`${api}/notificaciones/leidas`).set(bearer(maria.token)).send({});
+    expect(leidas.body.noLeidas).toBe(0);
+    expect((await request(app).get(`${api}/notificaciones`).set(bearer(maria.token))).body.datos[0].leida).toBe(true);
+    // Los avisos de una cuenta no se pueden marcar desde otra.
+    await request(app).post(`${api}/notificaciones/leidas`).set(bearer(carlos.token)).send({ ids: [n.body.datos[0].id] });
     expect((await request(app).post(`${api}/admin/alertas/evaluar`).set(bearer(maria.token)).send({})).status).toBe(403);
   });
 
@@ -369,6 +386,93 @@ describe('alertas y notificaciones', () => {
     expect(m.body).toMatchObject({ precioObjetivo: 20, activa: false });
     expect((await request(app).put(`${api}/alertas/${id}`).set(bearer(carlos.token)).send({ activa: true })).status).toBe(404);
     expect((await request(app).delete(`${api}/alertas/${id}`).set(bearer(maria.token))).status).toBe(204);
+  });
+
+  // Criterio de aceptacion de la tarea 5: con la alerta configurada el telefono recibe el aviso (via FCM)
+  // con producto y precio; despues de cerrar sesion ya no se le envia nada.
+  it('envia el aviso por FCM y deja de enviarlo al cerrar sesion', async () => {
+    const { generateKeyPairSync } = await import('node:crypto');
+    const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const previo = config.fcmServiceAccount;
+    config.fcmServiceAccount = JSON.stringify({
+      project_id: 'kesta-pruebas',
+      client_email: 'push@kesta-pruebas.iam.gserviceaccount.com',
+      private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }),
+    });
+    reiniciarPushParaPruebas();
+    const enviados: any[] = [];
+    const fetchFalso = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url, init) => {
+      if (String(url).startsWith('https://oauth2.googleapis.com/token')) {
+        return new Response(JSON.stringify({ access_token: 'oauth-falso', expires_in: 3600 }), { status: 200 });
+      }
+      if (String(url) === 'https://fcm.googleapis.com/v1/projects/kesta-pruebas/messages:send') {
+        enviados.push(JSON.parse(String(init!.body)));
+        return new Response(JSON.stringify({ name: 'projects/kesta-pruebas/messages/1' }), { status: 200 });
+      }
+      throw new Error(`fetch inesperado: ${url}`);
+    });
+
+    try {
+      const sesion = await login('maria@kesta.test');
+      const token = 'token-fcm-telefono-de-maria-0123456789';
+      const d = await request(app).post(`${api}/dispositivos`).set(bearer(sesion.token)).send({ plataforma: 'android', fcmToken: token });
+      expect(d.status).toBe(201);
+      const a = await request(app).post(`${api}/alertas`).set(bearer(sesion.token)).send({ presentacionId: 3, precioObjetivo: 25, centro: CENTRO, radioKm: 5 });
+      expect(a.status).toBe(201);
+      expect(a.body.notificada).toBe(true); // el precio vigente ya la cumple: el aviso sale al crearla
+
+      const e1 = await request(app).post(`${api}/admin/alertas/evaluar`).set(bearer(admin.token)).send({ presentacionIds: [3] });
+      expect(e1.body.notificacionesEnviadas).toBe(0);
+      // Maria tiene otro telefono registrado en la prueba anterior: se revisa solo el de esta sesion.
+      const alTelefono = () => enviados.filter((e) => e.message.token === token);
+      expect(alTelefono()).toHaveLength(1);
+      const m = alTelefono()[0].message;
+      expect(m.notification).toBeUndefined(); // solo datos: la app decide si lo muestra segun la sesion
+      expect(m.android.priority).toBe('HIGH');
+      expect(m.data).toMatchObject({ tipo: 'alerta_precio', usuarioId: String(sesion.id), precio: '24.50', presentacionId: '3' });
+      expect(Number(m.data.notificacionId)).toBeGreaterThan(0);
+      expect(m.data.titulo).toMatch(/^Bajó el precio: Leche/);
+      expect(m.data.cuerpo).toContain('$24.50');
+
+      const salir = await request(app).post(`${api}/auth/logout`).set(bearer(sesion.token))
+        .send({ refreshToken: sesion.refresh, dispositivoId: d.body.dispositivoId });
+      expect(salir.status).toBe(204);
+      expect(await query('SELECT 1 FROM dispositivos WHERE fcm_token = $1', [token])).toHaveLength(0);
+
+      // Rearmar la alerta (nuevo objetivo) hace que se cumpla otra vez, pero el telefono ya no recibe nada.
+      const rearmada = await request(app).put(`${api}/alertas/${a.body.id}`).set(bearer(maria.token)).send({ precioObjetivo: 24.9 });
+      expect(rearmada.body.notificada).toBe(true); // queda en el historial de la cuenta
+      expect(alTelefono()).toHaveLength(1); // pero a este telefono ya no se le envio push
+      await request(app).delete(`${api}/alertas/${a.body.id}`).set(bearer(maria.token));
+    } finally {
+      fetchFalso.mockRestore();
+      config.fcmServiceAccount = previo;
+      reiniciarPushParaPruebas();
+    }
+  });
+
+  it('si FCM dice que el token ya no existe, borra el dispositivo', async () => {
+    const { generateKeyPairSync } = await import('node:crypto');
+    const { privateKey } = generateKeyPairSync('rsa', { modulusLength: 2048 });
+    const previo = config.fcmServiceAccount;
+    config.fcmServiceAccount = JSON.stringify({ project_id: 'kesta-pruebas', client_email: 'push@x.iam', private_key: privateKey.export({ type: 'pkcs8', format: 'pem' }) });
+    reiniciarPushParaPruebas();
+    const fetchFalso = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      if (String(url).startsWith('https://oauth2.googleapis.com/token')) return new Response(JSON.stringify({ access_token: 'x', expires_in: 3600 }), { status: 200 });
+      return new Response(JSON.stringify({ error: { code: 404, status: 'NOT_FOUND', details: [{ errorCode: 'UNREGISTERED' }] } }), { status: 404 });
+    });
+    try {
+      const token = 'token-fcm-que-ya-no-existe-0123456789';
+      await request(app).post(`${api}/dispositivos`).set(bearer(carlos.token)).send({ plataforma: 'android', fcmToken: token });
+      const a = await request(app).post(`${api}/alertas`).set(bearer(carlos.token)).send({ presentacionId: 3, precioObjetivo: 25, centro: CENTRO, radioKm: 5 });
+      await request(app).post(`${api}/admin/alertas/evaluar`).set(bearer(admin.token)).send({ presentacionIds: [3] });
+      expect(await query('SELECT 1 FROM dispositivos WHERE fcm_token = $1', [token])).toHaveLength(0);
+      await request(app).delete(`${api}/alertas/${a.body.id}`).set(bearer(carlos.token));
+    } finally {
+      fetchFalso.mockRestore();
+      config.fcmServiceAccount = previo;
+      reiniciarPushParaPruebas();
+    }
   });
 });
 
@@ -506,6 +610,20 @@ describe('CAT-05, CAT-07 y EXT-01: comercios cercanos y geocodificacion inversa'
     expect(nombres).toContain('Formal Verificada');
     expect(nombres).not.toContain('Formal Pendiente');
     expect(nombres).not.toContain('Formal Rechazada');
+  });
+
+  it('CAT-05 con q busca por nombre, direccion o mercado, sin acentos ni mayusculas y dentro del radio', async () => {
+    const nombres = async (q: object) => (await cercanos(q)).body.datos.map((d: any) => d.nombre);
+    expect(await nombres({ q: 'SORIANA', radioKm: 50 })).toEqual(['Soriana']);
+    expect(await nombres({ q: 'Indepéndencia', radioKm: 50 })).toContain('Mercado Independencia');
+    // Por direccion: los dos del seed en "Centro", del mas cercano al mas lejano
+    const centro = await nombres({ q: 'centro', radioKm: 50 });
+    expect(centro.indexOf('Chedraui')).toBeLessThan(centro.indexOf('Mercado Independencia'));
+    // Los comodines de LIKE se buscan como texto, no como patron
+    expect(await nombres({ q: '%_', radioKm: 50 })).toEqual([]);
+    // El radio se sigue respetando (Walmart esta a ~2 km del centro)
+    expect(await nombres({ q: 'walmart', radioKm: 0.5 })).toEqual([]);
+    expect((await cercanos({ q: 'a' })).status).toBe(400);
   });
 
   it('el predicado espacial de CAT-05 puede resolverse con el indice GIST', async () => {
