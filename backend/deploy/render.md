@@ -1,6 +1,6 @@
-# Desplegar Kesta en Render
 
-El Blueprint `render.yaml` crea la API Docker y PostgreSQL 16 con PostGIS. Render compila el Dockerfile, crea la base, aplica las migraciones al arrancar la API y publica una URL HTTPS.
+
+El Blueprint `render.yaml` crea la API Docker y PostgreSQL 16 con PostGIS en Ohio. Render compila el Dockerfile, crea la base, aplica las migraciones al arrancar la API y publica una URL HTTPS. Ambos servicios deben estar en la misma región para que la API resuelva el hostname interno de la base.
 
 ## Pasos
 
